@@ -6,7 +6,7 @@
 // declarative row list instead of AssumptionRowDef, so a step only supplies
 // which fields it edits.
 import type { JSX } from "react";
-import { fieldRule, parseFieldValue } from "@/lib/budget-field-rules";
+import { clampNote, fieldRule, parseFieldValue } from "@/lib/budget-field-rules";
 import type { AssumptionsMap } from "@/lib/budget-horizon";
 import { yearCellState, type YearCellOff } from "@/lib/budget-year-cell";
 import { cn } from "@/lib/utils";
@@ -112,6 +112,7 @@ function YearCell({ row, year, assumptions, update }: {
         <PercentInput
           value={shownValue}
           onRawChange={writeRaw}
+          rangeNote={(raw) => clampNote(row.field, raw)}
           allowNegative={(rule.min ?? 0) < 0}
           disabled={cell.disabled}
           title={title}

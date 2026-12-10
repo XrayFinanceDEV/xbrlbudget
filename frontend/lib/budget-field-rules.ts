@@ -20,6 +20,14 @@ export interface FieldRule {
 const pct = (over: Partial<FieldRule> = {}): FieldRule =>
   ({ kind: "pct", step: "0.1", min: -100, max: 100, ...over });
 
+// Una crescita non ha massimo (decisione del proprietario, 2026-12-10, segnalazioni SUP-13 e SUP-17):
+// una plusvalenza o un ricavo nuovo possono piu' che raddoppiare una voce, e il motore applica la
+// percentuale cosi' com'e' (il backend non ha mai avuto un tetto). Resta il pavimento a -100%: sotto,
+// la voce diventerebbe negativa. Le percentuali che sono quote o aliquote (quota fissa, tassi,
+// ammortamento, imposte, inflazione) tengono il proprio intervallo.
+const growth = (over: Partial<FieldRule> = {}): FieldRule =>
+  ({ kind: "pct", step: "0.1", min: -100, ...over });
+
 const eur = (over: Partial<FieldRule> = {}): FieldRule =>
   ({ kind: "eur", min: 0, step: "1000", ...over });
 
@@ -48,12 +56,12 @@ const RULES = {
   inflation_pct: pct({ min: -50, max: 100 }),
 
   // Ricavi e costi
-  revenue_growth_pct: pct(),
-  other_revenue_growth_pct: pct(),
-  variable_materials_growth_pct: pct(),
-  fixed_materials_growth_pct: pct(),
-  variable_services_growth_pct: pct(),
-  fixed_services_growth_pct: pct(),
+  revenue_growth_pct: growth(),
+  other_revenue_growth_pct: growth(),
+  variable_materials_growth_pct: growth(),
+  fixed_materials_growth_pct: growth(),
+  variable_services_growth_pct: growth(),
+  fixed_services_growth_pct: growth(),
   fixed_materials_percentage: pct({ min: 0, max: 100, step: "1" }),
   fixed_services_percentage: pct({ min: 0, max: 100, step: "1" }),
   // La casella azzurra del passo 3: `true` = segue l'inflazione del passo 1,
@@ -62,33 +70,33 @@ const RULES = {
   fixed_services_growth_auto: bool,
   variable_materials_growth_auto: bool,
   variable_services_growth_auto: bool,
-  personnel_growth_pct: pct(),
-  rent_growth_pct: pct(),
-  other_costs_growth_pct: pct(),
+  personnel_growth_pct: growth(),
+  rent_growth_pct: growth(),
+  other_costs_growth_pct: growth(),
 
   // Capitale circolante
   dso_days: days(),
   dio_days: days(),
   dio_pf_days: days(),
   dpo_days: days(),
-  receivables_long_growth_pct: pct(),
+  receivables_long_growth_pct: growth(),
 
   // Stato patrimoniale — voci minori (crescita, vuoto = costante)
-  sp01_growth_pct: pct({ nullable: true }),
-  sp04_growth_pct: pct({ nullable: true }),
-  sp06e_growth_pct: pct({ nullable: true }),
-  sp06f_growth_pct: pct({ nullable: true }),
-  sp08_growth_pct: pct({ nullable: true }),
-  sp10_growth_pct: pct({ nullable: true }),
-  sp14_growth_pct: pct({ nullable: true }),
-  sp16e_growth_pct: pct({ nullable: true }),
-  sp16f_growth_pct: pct({ nullable: true }),
-  sp16g_growth_pct: pct({ nullable: true }),
-  sp17d_growth_pct: pct({ nullable: true }),
-  sp17e_growth_pct: pct({ nullable: true }),
-  sp17f_growth_pct: pct({ nullable: true }),
-  sp17g_growth_pct: pct({ nullable: true }),
-  sp18_growth_pct: pct({ nullable: true }),
+  sp01_growth_pct: growth({ nullable: true }),
+  sp04_growth_pct: growth({ nullable: true }),
+  sp06e_growth_pct: growth({ nullable: true }),
+  sp06f_growth_pct: growth({ nullable: true }),
+  sp08_growth_pct: growth({ nullable: true }),
+  sp10_growth_pct: growth({ nullable: true }),
+  sp14_growth_pct: growth({ nullable: true }),
+  sp16e_growth_pct: growth({ nullable: true }),
+  sp16f_growth_pct: growth({ nullable: true }),
+  sp16g_growth_pct: growth({ nullable: true }),
+  sp17d_growth_pct: growth({ nullable: true }),
+  sp17e_growth_pct: growth({ nullable: true }),
+  sp17f_growth_pct: growth({ nullable: true }),
+  sp17g_growth_pct: growth({ nullable: true }),
+  sp18_growth_pct: growth({ nullable: true }),
 
   // Patrimoniale pregresso / piano: debiti, finanziamenti, investimenti
   existing_debt_repayment_years: years(),
@@ -132,6 +140,21 @@ export const FIELD_RULES: Record<FieldName, FieldRule> = RULES;
  *  runtime, un `field` che arriva da un componente): `undefined` se non c'e'. */
 export function fieldRule(field: string): FieldRule | undefined {
   return (RULES as Record<string, FieldRule | undefined>)[field];
+}
+
+/** La frase da mostrare mentre si scrive un valore che `parseFieldValue` taglierebbe al minimo o
+ *  al massimo del campo; `null` quando il valore passa com'e' (o non e' ancora un numero). Prima il
+ *  taglio era silenzioso: si scriveva 150, si usciva dalla casella e si leggeva 100 (SUP-13, SUP-17). */
+export function clampNote(field: string, raw: string): string | null {
+  const rule = fieldRule(field);
+  if (!rule) return null;
+  const n = parseFloat(raw.trim().replace(",", "."));
+  if (Number.isNaN(n)) return null;
+  const unit = rule.kind === "pct" ? "%" : "";
+  const fmt = (v: number) => `${String(v).replace(".", ",")}${unit}`;
+  if (rule.max !== undefined && n > rule.max) return `Massimo ${fmt(rule.max)}: verrà salvato ${fmt(rule.max)}`;
+  if (rule.min !== undefined && n < rule.min) return `Minimo ${fmt(rule.min)}: verrà salvato ${fmt(rule.min)}`;
+  return null;
 }
 
 /** "" -> null se il campo e' nullable, altrimenti 0; virgola accettata; clamp min/max. */

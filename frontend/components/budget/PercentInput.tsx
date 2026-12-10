@@ -5,7 +5,7 @@ import { numericDraftState } from "@/lib/budget-numeric-draft";
 
 /** Keeps incomplete decimal drafts visible while a controlled value changes. */
 export function NumericDraftInput({
-  value, displayValue, onRawChange, allowNegative = false, className, disabled, placeholder, title, id, ariaLabel,
+  value, displayValue, onRawChange, allowNegative = false, className, disabled, placeholder, title, id, ariaLabel, rangeNote,
 }: {
   value: string | number | null | undefined;
   /** Optional locale-formatted text shown only while the field is not being edited. */
@@ -18,9 +18,13 @@ export function NumericDraftInput({
   title?: string;
   id?: string;
   ariaLabel?: string;
+  /** Se presente, la frase sotto la casella mentre la bozza e' fuori dall'intervallo del campo
+   *  (`clampNote` in lib/budget-field-rules.ts). Con questa prop la casella sta sempre dentro un
+   *  contenitore, anche senza frase: cambiare albero a meta' digitazione farebbe perdere il fuoco. */
+  rangeNote?: (raw: string) => string | null;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  return (
+  const input = (
     <input
       id={id}
       type="text"
@@ -54,6 +58,18 @@ export function NumericDraftInput({
         setDraft(null);
       }}
     />
+  );
+  if (!rangeNote) return input;
+  const note = draft === null ? null : rangeNote(draft);
+  return (
+    <span className="block">
+      {input}
+      {note && (
+        <span role="status" className="mt-0.5 block text-[10px] leading-tight text-amber-700 dark:text-amber-400">
+          {note}
+        </span>
+      )}
+    </span>
   );
 }
 

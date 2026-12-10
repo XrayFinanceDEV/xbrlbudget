@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { calculateTrend, TREND_ITEMS } from "@/lib/budget-trend";
 import { inflazioneOf } from "@/lib/budget-inflazione";
-import { parseFieldValue } from "@/lib/budget-field-rules";
+import { clampNote, parseFieldValue } from "@/lib/budget-field-rules";
 import { rowsAnnoBase } from "@/lib/budget-preview-rows";
 import { PercentInput } from "@/components/budget/PercentInput";
 import { PreviewPanel } from "../PreviewPanel";
@@ -158,6 +158,7 @@ export function StepScenario(props: StepScenarioProps) {
                 id="wiz-inflation"
                 value={inflazione}
                 onRawChange={(raw) => updateAll("inflation_pct", parseFieldValue("inflation_pct", raw) ?? 0)}
+                rangeNote={(raw) => clampNote("inflation_pct", raw)}
                 allowNegative
                 className="flex h-10 w-24 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIELD_RULES, fieldRule, parseFieldValue, type FieldName, type FieldRule } from "./budget-field-rules";
+import { FIELD_RULES, clampNote, fieldRule, parseFieldValue, type FieldName, type FieldRule } from "./budget-field-rules";
 import { STEP_FIELDS } from "./budget-wizard-steps";
 
 describe("budget-field-rules", () => {
@@ -48,6 +48,32 @@ describe("budget-field-rules", () => {
     expect(parseFieldValue("tangible_investments", "-5")).toBe(0);
   });
 
+  // 2026-12-10, decisione del proprietario (SUP-13, SUP-17): una crescita non ha massimo, resta il
+  // pavimento a -100%. Le quote e le aliquote tengono il proprio intervallo.
+  it("le crescite non hanno massimo, solo il pavimento a -100%", () => {
+    const crescite = Object.keys(FIELD_RULES).filter((k) => k.endsWith("_growth_pct"));
+    expect(crescite.length).toBeGreaterThan(20);
+    for (const k of crescite) {
+      expect(fieldRule(k)?.max, k).toBeUndefined();
+      expect(fieldRule(k)?.min, k).toBe(-100);
+    }
+    expect(parseFieldValue("other_revenue_growth_pct", "1800")).toBe(1800);
+    expect(parseFieldValue("revenue_growth_pct", "-150")).toBe(-100);
+    expect(parseFieldValue("sp08_growth_pct", "")).toBeNull();
+    expect(FIELD_RULES.fixed_materials_percentage.max).toBe(100);
+    expect(FIELD_RULES.inflation_pct.max).toBe(100);
+    expect(FIELD_RULES.tax_rate.max).toBe(100);
+  });
+
+  it("clampNote dice il taglio che parseFieldValue farebbe in silenzio", () => {
+    expect(clampNote("financing_interest_rate", "50")).toBe("Massimo 30%: verrà salvato 30%");
+    expect(clampNote("revenue_growth_pct", "-120,5")).toBe("Minimo -100%: verrà salvato -100%");
+    expect(clampNote("inflation_pct", "-60")).toBe("Minimo -50%: verrà salvato -50%");
+    expect(clampNote("revenue_growth_pct", "250")).toBeNull();
+    expect(clampNote("revenue_growth_pct", "-")).toBeNull();
+    expect(clampNote("campo_inventato", "500")).toBeNull();
+  });
+
   it("financing_interest_rate ha un intervallo piu' stretto del pct % generico", () => {
     // -100..100 e' il range di default: se l'override sparisse, questi due
     // valori (dentro il range generico ma fuori da 0..30) non verrebbero
@@ -67,7 +93,7 @@ describe("budget-field-rules", () => {
   });
 
   it("un campo per ogni kind distinto, con step pinnato", () => {
-    expect(FIELD_RULES.revenue_growth_pct).toEqual({ kind: "pct", step: "0.1", min: -100, max: 100 });
+    expect(FIELD_RULES.revenue_growth_pct).toEqual({ kind: "pct", step: "0.1", min: -100 });
     expect(FIELD_RULES.tangible_investments).toEqual({ kind: "eur", min: 0, step: "1000" });
     expect(FIELD_RULES.existing_debt_repayment_years).toEqual({ kind: "years", nullable: true, min: 0, max: 30 });
     expect(FIELD_RULES.dio_days).toEqual({ kind: "days", nullable: true, min: 0 });

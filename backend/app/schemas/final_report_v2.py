@@ -444,9 +444,15 @@ class FinalReportModelV2(FinalReportModel):
                                                          "income_statement:ce02_variazioni_rimanenze",
                                                          "income_statement:ce03_lavori_interni",
                                                          "income_statement:ce03a_incrementi_immobilizzazioni")]
+            # SUP-26 (2026-12-17): sugli anni di piano il motore calcola fissi e variabili a
+            # precisione piena e li arrotonda al centesimo solo alla fine, mentre ogni riga del
+            # conto economico è salvata già arrotondata: la somma può scostarsi di qualche
+            # centesimo senza che i dati siano incoerenti, e un centesimo fisso rialzava (500 sul
+            # dossier) su uno scarto di 0,02. Decisione del 2026-12-17: si accetta fino a 1 €.
+            split_tolerance = Decimal("1.00")
             if None not in (fixed, variable, *costs, *aggiustamenti, *sottrazioni):
                 attesa = sum(costs, zero) + sum(aggiustamenti, zero) - sum(sottrazioni, zero)
-                if abs(fixed + variable - attesa) > tolerance:
+                if abs(fixed + variable - attesa) > split_tolerance:
                     raise ValueError(f"break-even costs must split the operating costs at period {canonical_periods[index]}")
             margin = series["break_even"]["contribution_margin"].values[index]
             revenue = ce_column("income_statement:ce01_ricavi_vendite")[index]

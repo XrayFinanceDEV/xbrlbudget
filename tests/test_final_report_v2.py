@@ -551,6 +551,74 @@ def test_break_even_fixed_costs_tolerance_scales_with_a_thin_margin():
             FinalReportModelV2.model_validate(tampered, context={'skip_hash_validation': True})
 
 
+def test_break_even_split_tolerates_the_rounding_of_the_statement_rows():
+    """SUP-26 (2026-12-17): il motore calcola il pareggio di un anno di piano sui valori a
+    precisione piena e arrotonda fissi e variabili al centesimo solo alla fine, mentre le righe
+    del conto economico sono salvate già arrotondate una per una. In produzione la somma delle
+    righe superava fissi + variabili di 0,02 e il dossier rispondeva 500. Qui ogni riga perde
+    quasi mezzo centesimo nello stesso verso: il report va costruito senza errori, mentre una
+    manomissione vera (+1,00 sui fissi) rialza ancora."""
+    from database.models import BalanceSheet, IncomeStatement
+    from calculations.projection_common import punto_di_pareggio
+
+    piena = {  # valori a precisione piena, come li vede il motore
+        'ce01_ricavi_vendite': Decimal('1264870.984'), 'ce02_variazioni_rimanenze': Decimal('14094.276'),
+        'ce03_lavori_interni': Decimal('0.006'), 'ce03a_incrementi_immobilizzazioni': Decimal('0.006'),
+        'ce04_altri_ricavi': Decimal('105171.026'), 'ce05_materie_prime': Decimal('976608.374'),
+        'ce06_servizi': Decimal('145871.154'), 'ce07_godimento_beni': Decimal('58813.284'),
+        'ce08_costi_personale': Decimal('145091.814'), 'ce10_var_rimanenze_mat_prime': Decimal('-13828.336'),
+        'ce11_accantonamenti': Decimal('0.004'), 'ce11b_altri_accantonamenti': Decimal('0.004'),
+        'ce12_oneri_diversi': Decimal('8332.114'),
+    }
+    q2 = lambda v: v.quantize(Decimal('0.01'))
+    ce05 = piena['ce05_materie_prime'] + piena['ce10_var_rimanenze_mat_prime']
+    ce06 = piena['ce06_servizi']
+    esito = punto_di_pareggio(
+        ce01=piena['ce01_ricavi_vendite'], ce02=piena['ce02_variazioni_rimanenze'], ce03=piena['ce03_lavori_interni'],
+        ce03a=piena['ce03a_incrementi_immobilizzazioni'], ce04=piena['ce04_altri_ricavi'],
+        ce05_fixed=ce05 * Decimal('0.1'), ce05_variable=ce05 * Decimal('0.9'),
+        ce06_fixed=ce06 * Decimal('0.5'), ce06_variable=ce06 * Decimal('0.5'),
+        ce07=piena['ce07_godimento_beni'], ce08=piena['ce08_costi_personale'], ce10=Decimal('0'),
+        ce11=piena['ce11_accantonamenti'], ce11b=piena['ce11b_altri_accantonamenti'], ce12=piena['ce12_oneri_diversi'])
+    pareggio_motore = {k: (None if v is None else str(q2(v))) for k, v in esito.items()}
+
+    inc = {c.name: Decimal('0') for c in IncomeStatement.__table__.columns if c.name.startswith('ce')}
+    inc.update({k: q2(v) for k, v in piena.items()})
+    bs = {c.name: Decimal('0') for c in BalanceSheet.__table__.columns if c.name.startswith('sp')}
+    righe = (sum(inc[k] for k in ('ce05_materie_prime', 'ce06_servizi', 'ce07_godimento_beni', 'ce08_costi_personale',
+                                  'ce12_oneri_diversi', 'ce10_var_rimanenze_mat_prime', 'ce11_accantonamenti',
+                                  'ce11b_altri_accantonamenti'))
+             - sum(inc[k] for k in ('ce04_altri_ricavi', 'ce02_variazioni_rimanenze', 'ce03_lavori_interni',
+                                    'ce03a_incrementi_immobilizzazioni')))
+    scarto = Decimal(pareggio_motore['costi_fissi_operativi']) + Decimal(pareggio_motore['costi_variabili']) - righe
+    assert Decimal('0.01') < abs(scarto) <= Decimal('0.07'), scarto  # oltre il vecchio centesimo fisso
+
+    def build(pareggio):
+        source = DossierSource(StatementPeriod(id='forecast:2027', year=2027, label='2027', basis='forecast',
+                                               period_months=12, source='rounding-fixture'), bs, inc, pareggio_motore=pareggio)
+        return extend_dossier(v1_report('bilancio', [2027]), [source])
+
+    report = build(pareggio_motore)
+    fixed_series = next(s for s in group(report, 'break_even').series if s.id == 'fixed_costs')
+    assert fixed_series.values == [Decimal(pareggio_motore['costi_fissi_operativi'])]
+
+    # Fissi del motore spostati in modo che fissi + variabili si scostino dalle righe di
+    # 0,99 (accettato) o 1,01 (rifiutato); ricavi di pareggio ricalcolati sugli stessi fissi,
+    # così scatta solo questo controllo.
+    ricavi = inc['ce01_ricavi_vendite']
+    margine = ricavi - Decimal(pareggio_motore['costi_variabili'])
+    for delta, accettato in ((Decimal('0.99'), True), (Decimal('1.01'), False)):
+        spostato = dict(pareggio_motore)
+        fissi = Decimal(pareggio_motore['costi_fissi_operativi']) + delta - scarto
+        spostato['costi_fissi_operativi'] = str(fissi)
+        spostato['fatturato_pareggio'] = str((fissi * ricavi / margine).quantize(Decimal('0.01')))
+        if accettato:
+            build(spostato)
+        else:
+            with pytest.raises(ValueError, match="break-even costs must split the operating costs"):
+                build(spostato)
+
+
 @pytest.mark.parametrize('locate, error', [
     (lambda raw: _swap(raw, 'composition_uses', 'cash'), 'must match the statement rows'),
     # lotto 2 fix rilievi (2026-09-26), fix round 1: su un anno di piano `fixed_costs`
@@ -567,7 +635,9 @@ def test_break_even_fixed_costs_tolerance_scales_with_a_thin_margin():
     # coperta dal caso "manomessa" di `test_break_even_fixed_costs_tolerance_scales_
     # with_a_thin_margin` qui sotto, dove il totale dei cinque costi non basta a
     # isolarla (`fixed_split` non è nella fixture sintetica lì usata).
-    (lambda raw: _bump(raw, 'break_even', 'fixed_costs'), "break-even costs must split the operating costs"),
+    # SUP-26 (2026-12-17): la lega tollera 1 € di arrotondamenti, quindi la manomissione
+    # sposta i fissi di 1.000 € invece di riscriverli a 1 (sul fixture sintetico era < 1 €).
+    (lambda raw: _shift(raw, 'break_even', 'fixed_costs', Decimal('1000')), "break-even costs must split the operating costs"),
     (lambda raw: _bump(raw, 'break_even', 'contribution_margin'), 'contribution margin must equal revenue minus variable costs'),
     (lambda raw: _bump(raw, 'cost_incidence', 'services'), 'must match indicator'),
     (lambda raw: _reorder_periods(raw, 'composition_sources'), 'canonical statement periods'),
@@ -594,6 +664,11 @@ def _swap(raw, group_id, series_id):
 
 def _bump(raw, group_id, series_id):
     _series(raw, group_id, series_id)['values'][0] = '1'
+
+
+def _shift(raw, group_id, series_id, delta):
+    cell = _series(raw, group_id, series_id)
+    cell['values'][0] = str(Decimal(cell['values'][0]) + delta)
 
 
 def _reorder_periods(raw, group_id):

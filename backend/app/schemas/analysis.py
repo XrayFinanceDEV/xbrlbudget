@@ -5,7 +5,7 @@ Simplified schemas for the comprehensive analysis endpoint that returns
 historical data, forecasts, and all calculations in one response.
 """
 from pydantic import BaseModel, Field
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Literal, Optional
 from decimal import Decimal
 
 
@@ -189,7 +189,8 @@ class CompleteAnalysisResponse(BaseModel):
         default=False,
         description=(
             "True quando il previsionale persistito e' PIU' VECCHIO delle ipotesi "
-            "salvate: i numeri qui sotto sono quelli di una generazione precedente. "
+            "salvate o di una rettifica dei bilanci da cui parte (#67, motivo in "
+            "`forecast_stale_reasons`): i numeri qui sotto sono quelli di una generazione precedente. "
             "Succede perche' il bulk delle ipotesi risponde 200 anche a una "
             "generazione respinta, e sul percorso `auto_generate=false`. "
             "Dichiarato SEMPRE, anche a false: una chiave assente vale zero, quindi "
@@ -208,6 +209,21 @@ class CompleteAnalysisResponse(BaseModel):
         description=(
             "Ultima generazione del previsionale, ISO 8601 in UTC col suffisso Z "
             "(la frazione manca quando i microsecondi sono zero); None se non e' mai stato generato"
+        ),
+    )
+    forecast_stale_reasons: List[Literal["ipotesi", "rettifiche"]] = Field(
+        default_factory=list,
+        description=(
+            "Perche' `forecast_stale` e' true: `ipotesi` = ipotesi salvate dopo la generazione, "
+            "`rettifiche` = SP o CE dei bilanci di partenza (anno base; parziale e riferimento "
+            "dell'infrannuale) cambiati dopo la generazione (#67). Vuota quando e' allineato."
+        ),
+    )
+    sources_updated_at: Optional[str] = Field(
+        default=None,
+        description=(
+            "Ultima modifica di SP o CE dei bilanci da cui parte il previsionale, ISO 8601 in UTC "
+            "col suffisso Z; None se non ce ne sono"
         ),
     )
 

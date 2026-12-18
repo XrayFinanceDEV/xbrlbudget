@@ -55,7 +55,7 @@ I tre chiamanti in `frontend/` controllano `forecast_generated === false` e most
 (`calculateProjectedBS`) e `:895` (`saveProjection12M`). Un quarto chiamante che se ne
 dimenticasse dipingerebbe una colonna Proiezione vuota sotto un toast verde.
 
-### 1.1 `forecast_stale` — il previsionale mostrato è più vecchio delle ipotesi
+### 1.1 `forecast_stale` — il previsionale mostrato è più vecchio delle ipotesi o delle rettifiche
 
 Se l'utente esce dal wizard invece di leggere il toast, o è passato dal percorso
 `auto_generate=false`, le pagine successive (CE Prev., SP Prev., Riclassificato, Rendiconto,
@@ -69,6 +69,16 @@ confronto):
 | `forecast_stale` | `true` quando l'ultima scrittura delle `BudgetAssumptions` è **successiva** all'ultima generazione riuscita del `ForecastYear`. Dichiarato **sempre**, anche `false`: una chiave assente varrebbe zero, cioè "allineato" — tacere sarebbe dichiararsi puliti senza averlo controllato. Nessun `ForecastYear` **o** nessuna ipotesi ⇒ `false`: un controllo che manca è "non lo so", mai un verdetto negativo. |
 | `assumptions_updated_at` | ISO 8601 in **UTC esplicito con la `Z`**, o `null` se non ci sono ipotesi. |
 | `forecast_updated_at` | ISO 8601 in **UTC esplicito con la `Z`**, o `null` se non è mai stato generato nulla. |
+| `forecast_stale_reasons` | Perché `forecast_stale` è vero: `"ipotesi"` (ipotesi salvate dopo la generazione) e/o `"rettifiche"` (SP o CE dei bilanci di partenza modificati dopo la generazione, #67). Lista vuota quando è allineato. |
+| `sources_updated_at` | Ultima modifica di SP o CE dei bilanci da cui parte il previsionale (anno base; parziale e riferimento dell'infrannuale), ISO UTC con la `Z`, o `null`. |
+
+**Rettifiche dopo il calcolo (#67, 2026-12-18).** `PUT /companies/{id}/years/{year}/adjustments` riscrive SP e
+CE senza toccare scenario e ipotesi: fino a questa data il previsionale restava sui numeri di prima senza
+avviso. Ora `forecast_stale` è vero anche in quel caso, il Business plan resta bloccato (`forecast_stale`,
+messaggio «Forecast precedente alle rettifiche del bilancio.») e il promote rifiuta. Si confronta la data delle
+righe di `BalanceSheet`/`IncomeStatement`, non del `FinancialYear`, così una conferma delle rettifiche senza
+importi cambiati non dichiara nulla. Nessuna rigenerazione automatica (decisione del proprietario): le pagine
+offrono «Rigenera il previsionale» (`POST /generate`) quando il motivo è solo la rettifica.
 
 Le colonne sorgente sono `datetime.utcnow()` **ingenuo** (nessun fuso in colonna): il servizio
 aggiunge la `Z` a mano dopo aver normalizzato un eventuale timestamp con fuso in UTC. Ometterla

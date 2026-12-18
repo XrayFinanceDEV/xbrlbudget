@@ -135,8 +135,14 @@ export default function ReportPage() {
   const pdfRequestBusy = finalReportDownload.downloading || finalReportDownload.previewing || wordDownload.downloading;
   // A01-bis: due diagnostiche di previsionale vecchio, ciascuna con la propria frase; entrambe
   // condividono l'Alert e il pulsante "Rigenera previsionale".
+  // #67: la diagnostica del server dice se il motivo sono le ipotesi, le rettifiche del bilancio o entrambe.
+  const staleForecastReason = model?.readiness.reasons?.find((reason) => reason.code === "forecast_stale");
+  const staleForecastMessage = !staleForecastReason ? null
+    : !staleForecastReason.message.includes("rettifiche") ? "Le ipotesi sono cambiate dopo l'ultima generazione."
+    : staleForecastReason.message.includes("ipotesi") ? "Le ipotesi e le rettifiche del bilancio sono cambiate dopo l'ultima generazione."
+    : "Le rettifiche del bilancio sono state salvate dopo l'ultima generazione.";
   const staleMessages = [
-    model?.readiness.reasons?.some((reason) => reason.code === "forecast_stale") ? "Le ipotesi sono cambiate dopo l'ultima generazione." : null,
+    staleForecastMessage,
     model?.readiness.reasons?.some((reason) => reason.code === "engine_version_stale") ? "Previsionale generato da una versione precedente del motore: da rigenerare." : null,
   ].filter((message): message is string => Boolean(message));
   return <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 print:max-w-none print:px-0 print:py-0">

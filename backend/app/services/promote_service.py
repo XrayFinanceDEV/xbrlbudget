@@ -11,7 +11,7 @@ from database.models import (
     FinancialYear, BalanceSheet, IncomeStatement,
     ForecastBalanceSheet, ForecastIncomeStatement,
 )
-from app.services.forecast_freshness import forecast_staleness
+from app.services.forecast_freshness import forecast_freshness
 
 
 def promote_projection_to_financial_year(db: Session, scenario_id: int) -> dict:
@@ -46,12 +46,18 @@ def promote_projection_to_financial_year(db: Session, scenario_id: int) -> dict:
     if not forecast_year.balance_sheet or not forecast_year.income_statement:
         raise ValueError("La proiezione è incompleta (manca lo SP o il CE)")
 
-    assumptions_at, forecast_at, forecast_stale = forecast_staleness(scenario)
-    if forecast_stale:
+    freschezza = forecast_freshness(scenario)
+    if freschezza.stale:
+        # #67: anche una rettifica del parziale o del riferimento dopo il calcolo.
+        cause = []
+        if "ipotesi" in freschezza.motivi:
+            cause.append(f"ipotesi aggiornate il {freschezza.assumptions_at}")
+        if "rettifiche" in freschezza.motivi:
+            cause.append(f"rettifiche del bilancio salvate il {freschezza.sources_at}")
         raise ValueError(
-            "La proiezione non è aggiornata alle ipotesi salvate: "
-            f"ipotesi aggiornate il {assumptions_at}, proiezione generata il "
-            f"{forecast_at}. Torna alla tab Proiezione e usa «Calcola "
+            "La proiezione non è aggiornata: "
+            f"{', '.join(cause)}, proiezione generata il "
+            f"{freschezza.forecast_at}. Torna alla tab Proiezione e usa «Calcola "
             "Proiezione SP» prima di proseguire al Budget."
         )
 

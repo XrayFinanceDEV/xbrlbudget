@@ -411,7 +411,15 @@ def assemble_final_report(db: Session, company_id: int, scenario_id: int, *, sch
         if missing:
             diagnostics.append(_diagnostic("forecast_years_missing", "error", "forecast", f"Anni forecast mancanti: {', '.join(map(str, missing))}."))
         if analysis.get("forecast_stale"):
-            diagnostics.append(_diagnostic("forecast_stale", "error", "forecast", "Forecast precedente alle ipotesi salvate."))
+            # #67: il motivo può essere anche una rettifica dei bilanci di partenza.
+            motivi = analysis.get("forecast_stale_reasons") or []
+            if "rettifiche" in motivi and "ipotesi" in motivi:
+                testo = "Forecast precedente alle ipotesi salvate e alle rettifiche del bilancio."
+            elif "rettifiche" in motivi:
+                testo = "Forecast precedente alle rettifiche del bilancio."
+            else:
+                testo = "Forecast precedente alle ipotesi salvate."
+            diagnostics.append(_diagnostic("forecast_stale", "error", "forecast", testo))
         if _engine_version_stale(workflow, scenario.forecast_years):
             diagnostics.append(_diagnostic("engine_version_stale", "error", "forecast",
                                            "Forecast generato da una versione precedente del motore."))

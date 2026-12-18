@@ -42,8 +42,13 @@ def client(monkeypatch):
         mine, other = Company(name="Mine", sector=1, user_id=USER), Company(name="Other", sector=1, user_id="other")
         db.add_all([mine, other]); db.flush()
         historical = FinancialYear(company_id=mine.id, year=2026)
-        historical.balance_sheet = BalanceSheet(sp09_disponibilita_liquide=Decimal("100"), sp11_capitale=Decimal("100"))
-        historical.income_statement = IncomeStatement(ce01_ricavi_vendite=Decimal("100"))
+        # #67: il bilancio di partenza è più vecchio del previsionale, come in un import vero. Inseriti nello
+        # stesso commit, i default `utcnow()` per riga potrebbero dare a SP/CE un microsecondo in più del
+        # `ForecastYear`, e il previsionale risulterebbe superato da una «rettifica».
+        prima = datetime(2026, 1, 1)
+        historical.balance_sheet = BalanceSheet(sp09_disponibilita_liquide=Decimal("100"), sp11_capitale=Decimal("100"),
+                                                created_at=prima, updated_at=prima)
+        historical.income_statement = IncomeStatement(ce01_ricavi_vendite=Decimal("100"), created_at=prima, updated_at=prima)
         scenario = BudgetScenario(company_id=mine.id, name="Budget", base_year=2026, workflow_type="bilancio")
         scenario.assumptions = [BudgetAssumptions(forecast_year=2027, explicitly_supplied_fields=[])]
         forecast = ForecastYear(year=2027, engine_meta={"engine_version": "5"})

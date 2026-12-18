@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { ScenarioSelector } from "@/components/scenario-selector";
 import { ForecastStaleBanner } from "@/components/budget/ForecastStaleBanner";
+import { useRigeneraPrevisionale } from "@/hooks/use-rigenera-previsionale";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -23,6 +24,7 @@ export default function CashflowPage() {
   const { data: scenarios = [] } = useScenarios(selectedCompanyId);
   const preferredScenarioId = usePreferredBudgetScenarioId(selectedCompanyId);
   const [selectedScenarioId, setSelectedScenarioId] = useState<number | null>(null);
+  const rigeneraPrevisionale = useRigeneraPrevisionale(selectedCompanyId, selectedScenarioId);
 
   // Auto-select preferred scenario when scenarios load. Inside a pratica this
   // pins the page to the pratica's own budget scenario (FINDING 2); an
@@ -240,7 +242,7 @@ export default function CashflowPage() {
         </Card>
       )}
 
-      <ForecastStaleBanner analysis={analysisData} className="mb-6" />
+      <ForecastStaleBanner analysis={analysisData} className="mb-6" onRigenera={rigeneraPrevisionale} />
 
       {/* Detailed Cash Flow Table */}
       <Card>

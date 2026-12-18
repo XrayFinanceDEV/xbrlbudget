@@ -1136,6 +1136,11 @@ export interface ScenarioAnalysis {
   assumptions_updated_at?: string | null;
   /** Ultima generazione del previsionale, ISO in UTC con suffisso `Z`. */
   forecast_updated_at?: string | null;
+  /** Perche' `forecast_stale` e' vero (#67): ipotesi salvate dopo la generazione, o una
+   *  rettifica di SP/CE dei bilanci di partenza dopo la generazione. */
+  forecast_stale_reasons?: Array<"ipotesi" | "rettifiche">;
+  /** Ultima modifica di SP o CE dei bilanci da cui parte il previsionale, ISO UTC `Z`. */
+  sources_updated_at?: string | null;
 }
 
 // ===== Forecast Preview (anteprima motore, task 3) =====

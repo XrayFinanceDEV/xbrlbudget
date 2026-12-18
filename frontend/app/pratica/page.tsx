@@ -94,6 +94,7 @@ import { IndicatoriTable } from "@/components/pratica/IndicatoriTable";
 import { StampaContent } from "@/components/pratica/StampaContent";
 import { ImportProgressBar } from "@/components/pratica/ImportProgressBar";
 import { ForecastLoadError } from "@/components/budget/ForecastLoadError";
+import { ForecastStaleBanner } from "@/components/budget/ForecastStaleBanner";
 import { forecastLoadErrorMessage } from "@/lib/forecast-page-status";
 import { generaAnnualeAutomatica, praticaIndicatoriStatus } from "@/lib/pratica-indicatori-status";
 import {
@@ -2204,6 +2205,12 @@ export default function InfraannualePage() {
 
         {/* STEP 4: INDICATORI */}
         {activeTab === "results" && <div className="space-y-6">
+          {/* #67: la proiezione salvata e' piu' vecchia delle rettifiche (o delle ipotesi). */}
+          <ForecastStaleBanner
+            analysis={analysis}
+            onRigenera={async () => setActiveTab("projection")}
+            etichettaRigenera="Vai alla Proiezione e ricalcola"
+          />
           {(() => {
             const indicatoriStatus = praticaIndicatoriStatus({
               loading: loadingAnalysis,
@@ -2350,6 +2357,12 @@ export default function InfraannualePage() {
 
         {/* STEP 5: STAMPA */}
         {activeTab === "stampa" && <div className="space-y-6">
+          {/* #67: la proiezione salvata e' piu' vecchia delle rettifiche (o delle ipotesi). */}
+          <ForecastStaleBanner
+            analysis={analysis}
+            onRigenera={async () => setActiveTab("projection")}
+            etichettaRigenera="Vai alla Proiezione e ricalcola"
+          />
           {loadingAnalysis ? (
             <Card>
               <CardContent className="py-12 text-center">

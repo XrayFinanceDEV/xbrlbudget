@@ -57,6 +57,7 @@ import { pendingEditsAfterSave, type PendingSpEdits } from "@/lib/forecast-balan
 import { PageHeader } from "@/components/page-header";
 import { ScenarioSelector } from "@/components/scenario-selector";
 import { ForecastStaleBanner } from "@/components/budget/ForecastStaleBanner";
+import { useRigeneraPrevisionale } from "@/hooks/use-rigenera-previsionale";
 import { toast } from "sonner";
 
 const revenueChartConfig = {
@@ -121,6 +122,7 @@ export default function ForecastIncomePage() {
   const preferredScenarioId = usePreferredBudgetScenarioId(selectedCompanyId);
   const [selectedScenario, setSelectedScenario] = useState<BudgetScenario | null>(null);
   const invalidateAnalysis = useInvalidateAnalysis();
+  const rigeneraPrevisionale = useRigeneraPrevisionale(selectedCompanyId, selectedScenario?.id);
   const [pendingEdits, setPendingEdits] = useState<PendingEdits>({});
   const [saving, setSaving] = useState(false);
 
@@ -304,7 +306,7 @@ export default function ForecastIncomePage() {
         </div>
       )}
 
-      <ForecastStaleBanner analysis={analysisData} className="mb-6" />
+      <ForecastStaleBanner analysis={analysisData} className="mb-6" onRigenera={rigeneraPrevisionale} />
 
       {analysisData && historicalYears.length === 0 && (
         <Alert>

@@ -33,6 +33,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { PageHeader } from "@/components/page-header";
 import { ScenarioSelector } from "@/components/scenario-selector";
 import { ForecastStaleBanner } from "@/components/budget/ForecastStaleBanner";
+import { useRigeneraPrevisionale } from "@/hooks/use-rigenera-previsionale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -127,6 +128,7 @@ export default function ForecastBalancePage() {
   const [pendingEdits, setPendingEdits] = useState<PendingSpEdits>({});
   const [saving, setSaving] = useState(false);
   const invalidateAnalysis = useInvalidateAnalysis();
+  const rigeneraPrevisionale = useRigeneraPrevisionale(selectedCompanyId, selectedScenario?.id);
 
   // Auto-select preferred scenario when scenarios load. Inside a pratica this
   // pins the page to the pratica's own budget scenario (FINDING 2); an
@@ -255,7 +257,7 @@ export default function ForecastBalancePage() {
         </div>
       )}
 
-      <ForecastStaleBanner analysis={analysisData} className="mb-6" />
+      <ForecastStaleBanner analysis={analysisData} className="mb-6" onRigenera={rigeneraPrevisionale} />
 
       {analysisData && historicalYears.length > 0 && (
         <>

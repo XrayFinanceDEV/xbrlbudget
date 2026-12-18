@@ -23,7 +23,7 @@ DIFF_ROW = ("balance_sheet:total_assets+sp11_capitale+sp12_riserve+sp13_utile_pe
 # A01-bis: una frase per diagnostica, nell'ordine in cui la spec le elenca. `report.diagnostics`
 # non è filtrato per severità: le due diagnostiche sono sempre `error` (final_report_service).
 _AVVISI_PER_CODICE = (
-    ("forecast_stale", "Previsionale precedente alle ipotesi salvate: da rigenerare"),
+    ("forecast_stale", "Previsionale precedente alle ipotesi o alle rettifiche salvate: da rigenerare"),
     ("engine_version_stale", "Previsionale generato da una versione precedente del motore: da rigenerare"),
 )
 

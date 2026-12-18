@@ -263,6 +263,7 @@ def _forecast(db, scenario, year=2026):
 def valid_promote(monkeypatch):
     from types import SimpleNamespace
     from backend.app.services import promote_service
+    from backend.app.services.forecast_freshness import Freshness
     from importers import iv_cee_hierarchy
 
     validation = SimpleNamespace(
@@ -270,7 +271,7 @@ def valid_promote(monkeypatch):
         totale_passivo=Decimal("100"), utile_ce=Decimal("0"), sp13=Decimal("0"),
         warnings=[],
     )
-    monkeypatch.setattr(promote_service, "forecast_staleness", lambda scenario: (None, None, False))
+    monkeypatch.setattr(promote_service, "forecast_freshness", lambda scenario: Freshness(None, None, None, ()))
     monkeypatch.setattr(iv_cee_hierarchy, "check_quadratura", lambda *_: validation)
 
 

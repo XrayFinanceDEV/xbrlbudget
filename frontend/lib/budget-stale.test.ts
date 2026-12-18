@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { forecastStaleFromAnalysis, isForecastStale } from "@/lib/budget-stale";
+import {
+  forecastStaleFromAnalysis,
+  forecastStaleReasons,
+  forecastStaleReasonsFromAnalysis,
+  isForecastStale,
+  testoAvvisoStale,
+} from "@/lib/budget-stale";
 import type { ScenarioAnalysis } from "@/types/api";
 
 // Nel formato che /analysis emette davvero: ISO in UTC col suffisso `Z`.
@@ -195,5 +201,47 @@ describe("forecastStaleFromAnalysis", () => {
         analysis({ forecast_years: [{ year: 2027 }] as ScenarioAnalysis["forecast_years"] }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("#67: rettifiche dopo il calcolo", () => {
+  const base = { assumptionsUpdatedAt: PRIMA, forecastUpdatedAt: PRIMA, forecastYearsCount: 1 };
+
+  it("una rettifica piu' recente del previsionale lo rende superato, col suo motivo", () => {
+    expect(forecastStaleReasons({ ...base, sourcesUpdatedAt: DOPO })).toEqual(["rettifiche"]);
+    expect(isForecastStale({ ...base, sourcesUpdatedAt: DOPO })).toBe(true);
+  });
+
+  it("ipotesi e rettifiche insieme danno due motivi, in ordine", () => {
+    expect(
+      forecastStaleReasons({ ...base, assumptionsUpdatedAt: DOPO, sourcesUpdatedAt: DOPO }),
+    ).toEqual(["ipotesi", "rettifiche"]);
+  });
+
+  it("una rettifica precedente, o un backend che non la dichiara, non dice nulla", () => {
+    expect(forecastStaleReasons({ ...base, sourcesUpdatedAt: PRIMA })).toEqual([]);
+    expect(forecastStaleReasons({ ...base, sourcesUpdatedAt: undefined })).toEqual([]);
+    expect(forecastStaleReasons({ ...base, sourcesUpdatedAt: "non una data" })).toEqual([]);
+  });
+
+  it("senza anni di previsionale non c'e' niente di superato", () => {
+    expect(forecastStaleReasons({ ...base, sourcesUpdatedAt: DOPO, forecastYearsCount: 0 })).toEqual([]);
+  });
+
+  it("si legge dalla risposta di /analysis", () => {
+    const analysis = {
+      assumptions_updated_at: PRIMA,
+      forecast_updated_at: PRIMA,
+      sources_updated_at: DOPO,
+      forecast_years: [{}],
+    } as unknown as ScenarioAnalysis;
+    expect(forecastStaleReasonsFromAnalysis(analysis)).toEqual(["rettifiche"]);
+    expect(forecastStaleFromAnalysis(analysis)).toBe(true);
+  });
+
+  it("il testo nomina le rettifiche solo quando sono il motivo", () => {
+    expect(testoAvvisoStale(["rettifiche"]).corpo).toMatch(/rettifiche del bilancio/);
+    expect(testoAvvisoStale(["ipotesi"]).corpo).not.toMatch(/rettifiche/);
+    expect(testoAvvisoStale(["ipotesi", "rettifiche"]).corpo).toMatch(/ipotesi.*rettifiche/);
   });
 });

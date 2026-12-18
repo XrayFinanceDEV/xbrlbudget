@@ -605,7 +605,15 @@ esistente**, storico compreso, non solo su quelli generati dopo il lotto.
   verdetto negativo. `assumptions_updated_at`/`forecast_updated_at` escono **UTC esplicito con
   la `Z`**: le colonne sono `datetime.utcnow()` ingenuo, ed emetterle senza dichiarare il fuso le
   farebbe leggere come ora locale da `Date.parse` (misurato: `08:00` diventerebbe `06:00Z` in
-  Europe/Rome).
+  Europe/Rome). **Vale anche per le rettifiche** (#67, 2026-12-18): una modifica di SP o CE dei bilanci da
+  cui il motore parte (anno base del budget; parziale e riferimento dell'infrannuale, scelti come li sceglie
+  il motore, `forecast_freshness.source_years`) dopo la generazione rende `forecast_stale` vero, col motivo
+  in `forecast_stale_reasons` (`ipotesi`/`rettifiche`) e la data in `sources_updated_at`. Conta la data di
+  `BalanceSheet`/`IncomeStatement`, **non** quella del `FinancialYear`: `PUT /adjustments` riscrive sempre i
+  metadati di validazione, mentre SP e CE cambiano data solo se cambia un importo (SQLAlchemy non manda
+  l'UPDATE di un valore uguale), quindi una conferma senza modifiche non dichiara nulla. Solo avviso, mai
+  rigenerazione automatica (decisione del proprietario): il Business plan resta bloccato, il promote rifiuta,
+  le pagine mostrano `ForecastStaleBanner` con «Rigenera» quando il motivo è solo la rettifica.
 - **Promuovere una proiezione CANCELLA il `FinancialYear` annuale già esistente** per quella
   azienda e quell'anno (`period_months` `NULL` o `12`), con BS e IS in cascata: anche se era
   stato importato a mano. La cancellazione è dentro la stessa transazione della copia, quindi un

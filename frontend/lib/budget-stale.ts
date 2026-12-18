@@ -1,5 +1,6 @@
 /**
- * Il previsionale a schermo e' piu' vecchio delle ipotesi salvate?
+ * Il previsionale a schermo e' piu' vecchio delle ipotesi salvate, o dei bilanci
+ * rettificati da cui parte (#67)?
  *
  * `PUT /scenarios/{id}/assumptions` risponde **200 con `success: true`** anche
  * quando la generazione viene respinta (CLAUDE.md › «Invarianti e trappole ›
@@ -25,9 +26,16 @@ export interface ForecastStaleFacts {
   assumptionsUpdatedAt: string | null | undefined;
   /** `forecast_updated_at` di `/analysis`, ISO. */
   forecastUpdatedAt: string | null | undefined;
+  /** `sources_updated_at` di `/analysis`, ISO: ultima modifica di SP o CE dei bilanci
+   *  da cui parte il previsionale (#67). Assente su un backend piu' vecchio. */
+  sourcesUpdatedAt?: string | null | undefined;
   /** Quanti anni di previsionale la vista sta per rendere. */
   forecastYearsCount: number;
 }
+
+/** Perche' il previsionale e' superato: ipotesi salvate dopo la generazione, oppure
+ *  una rettifica dei bilanci di partenza dopo la generazione (#67). */
+export type ForecastStaleReason = "ipotesi" | "rettifiche";
 
 /** ISO → millisecondi, oppure `null` se non c'e' un istante da leggere.
  *
@@ -69,11 +77,33 @@ function instante(iso: string | null | undefined): number | null {
  * previsionale a schermo viene da una richiesta precedente al salvataggio.
  */
 export function isForecastStale(facts: ForecastStaleFacts): boolean {
-  if (!(facts.forecastYearsCount > 0)) return false;
-  const ipotesi = instante(facts.assumptionsUpdatedAt);
+  return forecastStaleReasons(facts).length > 0;
+}
+
+/**
+ * I motivi per cui il previsionale e' superato, nell'ordine «ipotesi», «rettifiche».
+ * Stesse regole di `isForecastStale` per ciascun termine di paragone: confronto stretto
+ * fra istanti, un timestamp mancante o illeggibile non dichiara nulla.
+ */
+export function forecastStaleReasons(facts: ForecastStaleFacts): ForecastStaleReason[] {
+  if (!(facts.forecastYearsCount > 0)) return [];
   const previsionale = instante(facts.forecastUpdatedAt);
-  if (ipotesi === null || previsionale === null) return false;
-  return ipotesi > previsionale;
+  if (previsionale === null) return [];
+  const motivi: ForecastStaleReason[] = [];
+  const ipotesi = instante(facts.assumptionsUpdatedAt);
+  if (ipotesi !== null && ipotesi > previsionale) motivi.push("ipotesi");
+  const fonti = instante(facts.sourcesUpdatedAt);
+  if (fonti !== null && fonti > previsionale) motivi.push("rettifiche");
+  return motivi;
+}
+
+function factsFromAnalysis(analysis: ScenarioAnalysis): ForecastStaleFacts {
+  return {
+    assumptionsUpdatedAt: analysis.assumptions_updated_at,
+    forecastUpdatedAt: analysis.forecast_updated_at,
+    sourcesUpdatedAt: analysis.sources_updated_at,
+    forecastYearsCount: analysis.forecast_years?.length ?? 0,
+  };
 }
 
 /** Lo stesso verdetto, letto direttamente dalla risposta di `/analysis`. */
@@ -81,9 +111,44 @@ export function forecastStaleFromAnalysis(
   analysis: ScenarioAnalysis | null | undefined,
 ): boolean {
   if (!analysis) return false;
-  return isForecastStale({
-    assumptionsUpdatedAt: analysis.assumptions_updated_at,
-    forecastUpdatedAt: analysis.forecast_updated_at,
-    forecastYearsCount: analysis.forecast_years?.length ?? 0,
-  });
+  return isForecastStale(factsFromAnalysis(analysis));
+}
+
+/** I motivi, letti direttamente dalla risposta di `/analysis`. */
+export function forecastStaleReasonsFromAnalysis(
+  analysis: ScenarioAnalysis | null | undefined,
+): ForecastStaleReason[] {
+  if (!analysis) return [];
+  return forecastStaleReasons(factsFromAnalysis(analysis));
+}
+
+/** Titolo e testo dell'avviso, per motivo. Il testo e' qui e non nel componente
+ *  perche' il componente non ha una suite (jsdom non e' installato). */
+export function testoAvvisoStale(motivi: ForecastStaleReason[]): { titolo: string; corpo: string } {
+  const ipotesi = motivi.includes("ipotesi");
+  const rettifiche = motivi.includes("rettifiche");
+  if (ipotesi && rettifiche) {
+    return {
+      titolo: "Previsionale non aggiornato",
+      corpo:
+        "I numeri qui sotto vengono da un calcolo precedente sia alle ipotesi salvate sia alle " +
+        "rettifiche del bilancio: l'ultimo salvataggio delle ipotesi non ha prodotto un nuovo " +
+        "previsionale. Torna alle ipotesi e rigenera il previsionale.",
+    };
+  }
+  if (rettifiche) {
+    return {
+      titolo: "Bilancio rettificato dopo il calcolo",
+      corpo:
+        "Le rettifiche del bilancio sono state salvate dopo l'ultimo calcolo: i numeri qui sotto " +
+        "non le comprendono ancora. Rigenera per allinearli.",
+    };
+  }
+  return {
+    titolo: "Previsionale non aggiornato",
+    corpo:
+      "I numeri qui sotto vengono da una generazione precedente alle ipotesi salvate: " +
+      "l'ultimo salvataggio non ha prodotto un nuovo previsionale. Per allinearli, torna alle " +
+      "ipotesi e rigenera il previsionale.",
+  };
 }

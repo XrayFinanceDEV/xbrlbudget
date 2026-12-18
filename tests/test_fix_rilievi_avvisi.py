@@ -10,7 +10,7 @@ from reportlab.pdfbase import pdfmetrics
 
 from tests.rilievi_kit import BASE_BS, genera, generato, righe
 
-FRASE_FORECAST_STALE = "Previsionale precedente alle ipotesi salvate: da rigenerare"
+FRASE_FORECAST_STALE = "Previsionale precedente alle ipotesi o alle rettifiche salvate: da rigenerare"
 FRASE_ENGINE_STALE = "Previsionale generato da una versione precedente del motore: da rigenerare"
 
 _MUTUO_A = {"name": "Finanziamento A", "amount": 0, "opening_residual": 467528.52, "interest_rate": 4,

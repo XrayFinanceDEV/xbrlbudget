@@ -25,7 +25,7 @@ from app.schemas import balance_sheet as bs_schemas
 from app.schemas import income_statement as inc_schemas
 from app.schemas import budget as budget_schemas
 from pdf_service.em_score import calculate_em_score, get_em_score_description
-from app.services.forecast_freshness import forecast_staleness
+from app.services.forecast_freshness import forecast_freshness, forecast_staleness
 from database.queries import get_fy_full
 
 
@@ -114,8 +114,11 @@ def _get_complete_analysis(
     # Calculate projection_years dynamically from forecast years count
     projection_years = len(scenario.forecast_years) if scenario.forecast_years else 0
 
-    # Il previsionale a schermo e' piu' vecchio delle ipotesi salvate?
-    assumptions_updated_at, forecast_updated_at, forecast_stale = _forecast_staleness(scenario)
+    # Il previsionale a schermo e' piu' vecchio delle ipotesi salvate o dei bilanci
+    # rettificati da cui parte (#67)?
+    freschezza = forecast_freshness(scenario)
+    assumptions_updated_at, forecast_updated_at, forecast_stale = (
+        freschezza.assumptions_at, freschezza.forecast_at, freschezza.stale)
 
     # Build result structure
     result = {
@@ -141,6 +144,8 @@ def _get_complete_analysis(
         "forecast_stale": forecast_stale,
         "assumptions_updated_at": assumptions_updated_at,
         "forecast_updated_at": forecast_updated_at,
+        "forecast_stale_reasons": list(freschezza.motivi),
+        "sources_updated_at": freschezza.sources_at,
     }
 
     # 2. Get historical years (base_year - 1 and base_year)

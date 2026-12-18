@@ -8,7 +8,7 @@ import pytest
 
 from tests.rilievi_kit import BASE_BS, BASE_CE, genera, generato, righe
 
-FRASE_FORECAST_STALE = "Previsionale precedente alle ipotesi salvate: da rigenerare"
+FRASE_FORECAST_STALE = "Previsionale precedente alle ipotesi o alle rettifiche salvate: da rigenerare"
 FRASE_ENGINE_STALE = "Previsionale generato da una versione precedente del motore: da rigenerare"
 
 

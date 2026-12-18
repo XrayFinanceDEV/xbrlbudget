@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { ScenarioSelector } from "@/components/scenario-selector";
 import { ForecastStaleBanner } from "@/components/budget/ForecastStaleBanner";
+import { useRigeneraPrevisionale } from "@/hooks/use-rigenera-previsionale";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -133,6 +134,7 @@ export default function ForecastReclassifiedPage() {
   const { data: scenarios = [], isLoading: scenariosLoading } = useScenarios(selectedCompanyId);
   const preferredScenarioId = usePreferredBudgetScenarioId(selectedCompanyId);
   const [selectedScenario, setSelectedScenario] = useState<BudgetScenario | null>(null);
+  const rigeneraPrevisionale = useRigeneraPrevisionale(selectedCompanyId, selectedScenario?.id);
 
   // Auto-select preferred scenario when scenarios load. Inside a pratica this
   // pins the page to the pratica's own budget scenario (FINDING 2); an
@@ -288,7 +290,7 @@ export default function ForecastReclassifiedPage() {
         </CardContent>
       </Card>
 
-      <ForecastStaleBanner analysis={analysisData} className="mb-6" />
+      <ForecastStaleBanner analysis={analysisData} className="mb-6" onRigenera={rigeneraPrevisionale} />
 
       {!reclassifiedData ? (
         <Card>

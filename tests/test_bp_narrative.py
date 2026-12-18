@@ -133,3 +133,25 @@ def test_R13_dscr_sotto_uno_niente_punto_di_forza_e_anni_nominati():
     ok = dict(AMBIENTA, dscr=[3, 1.04, 1.2, 1.3])
     forza, _ = narrative.strengths_weaknesses(make(ok, GROWTH))
     assert any("DSCR mai inferiore a 1,0×" in f.text for f in forza)
+
+
+def test_r12_ciclo_piu_breve_con_incassi_piu_lenti_non_e_circolante_piu_efficiente():
+    """#63 R12: «Circolante più efficiente» usciva insieme alla debolezza «Incassi più lenti»."""
+    dati = dict(AMBIENTA, dso=[90, 95, 98, 100], ciclo=[60, 55, 50, 45])
+    leads = [lead for lead, _ in narrative.key_points(make(dati, GROWTH))]
+    assert "Circolante più efficiente." not in leads
+    assert "Ciclo monetario più breve, ma incassi più lenti." in leads
+    _, debolezza = narrative.strengths_weaknesses(make(dati, GROWTH))
+    assert "incassi_lenti" in [f.id for f in debolezza]
+
+
+def test_r12_accelerare_gli_incassi_solo_se_il_piano_ipotizza_meno_giorni():
+    """#63 R12: con un DSO di partenza sotto i giorni ipotizzati l'azione chiedeva di «accelerare»
+    verso un DSO più alto."""
+    dati = dict(AMBIENTA, dso=[93, 100, 102, 104])
+    _, debolezza = narrative.strengths_weaknesses(make(dati, GROWTH))
+    titoli = [a[0] for a in narrative.actions(make(dati, dict(GROWTH, dso_days=[104, 104, 104])), debolezza)]
+    assert "Accelerare gli incassi" not in titoli
+    dati = dict(AMBIENTA, dso=[120, 110, 100, 95])
+    titoli = [a[0] for a in narrative.actions(make(dati, dict(GROWTH, dso_days=[110, 100, 95])), debolezza)]
+    assert "Accelerare gli incassi" in titoli

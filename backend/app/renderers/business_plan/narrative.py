@@ -199,7 +199,11 @@ def key_points(data: BusinessPlanData) -> list:
     d0, dn = _ends(data, "dso")
     k0, kn = _ends(data, "ciclo")
     if _all(d0, dn, k0, kn):
-        lead = ("Circolante più efficiente." if kn < k0 else
+        # #63 R12: un ciclo più corto con incassi più lenti (la debolezza «Incassi più lenti»,
+        # stessa soglia) non è un circolante «più efficiente»: lo dice com'è.
+        incassi_lenti = dn - d0 >= SOGLIE["dso_variazione_gg"]
+        lead = ("Ciclo monetario più breve, ma incassi più lenti." if kn < k0 and incassi_lenti else
+                "Circolante più efficiente." if kn < k0 else
                 "Circolante stabile." if kn == k0 else "Circolante in assorbimento.")
         out.append((lead, f"I giorni di incasso (DSO) passano da {fmt.eur(d0)} a {fmt.eur(dn)}, il ciclo di "
                           f"conversione del denaro da {fmt.eur(k0)} a {fmt.eur(kn)} giorni."))
@@ -341,7 +345,11 @@ def actions(data: BusinessPlanData, weaknesses: list) -> list:
         out.append((title, text, kpi))
     dso0 = data.v("dso")[0]
     target = growth_list(data, "dso_days")
-    if target and dso0 is not None and dso0 > SOGLIE["dso_da_accelerare"]:
+    # #63 R12: «accelerare» solo se il piano ipotizza davvero meno giorni del DSO di partenza;
+    # con giorni ipotizzati pari o superiori l'azione chiedeva di rallentare gli incassi.
+    giorni = [v for v in (data.growth.get("dso_days") or []) if v is not None]
+    accelera = bool(giorni) and dso0 is not None and min(D(str(v)) for v in giorni) < dso0
+    if target and accelera and dso0 > SOGLIE["dso_da_accelerare"]:
         out.append(("Accelerare gli incassi",
                     f"Portare i tempi di incasso ai giorni ipotizzati ({target.replace('%', '')}) con azioni su "
                     "scaduto e condizioni commerciali.", "DSO, scaduto clienti, ciclo monetario"))

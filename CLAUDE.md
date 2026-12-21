@@ -215,6 +215,12 @@ ciò che non si può non sapere. Ogni voce dice la regola e **cosa si rompe** a 
   del capo opposto. Iniziali in `ce12` e finali in `ce04` quadrano lo stesso e gonfiano valore
   e costi della produzione; un capo in `ce02` e l'altro in `ce10` fanno lo stesso con entrambi
   gli importi. → `docs/import/REGOLE-IMPORT-03-SPACCHETTATURE-NETTING.md` §4-bis
+- **Le rimanenze dello SP si verificano contro il «Totale Rimanenze» stampato** (SUP-18, #68): sugli
+  schemi di legge il modello può nominare C.III un totale staccato da «I) Rimanenze» da un salto
+  pagina, e il foglio quadra lo stesso. `import_snello/rimanenze_stampate.py` riporta in C.I solo
+  quando le voci stampate sommano al totale e l'eccedenza di `sp08` sul C.III stampato è
+  esattamente ciò che manca; altrimenti dichiara (`diag["rimanenze_stampate"]`), non sposta.
+  → `docs/import/REGOLE-IMPORT-04-QUADRATURE.md` §15
 - **Gli ammortamenti si ripartiscono su `ce09a`/`ce09b`, mai su `ce09c` per ripiego**: i
   motori ammortizzano `sp02`/`sp03` solo da `ce09a`/`ce09b` e il previsionale legge `ce09c` come
   svalutazione di `sp04`. La massa non ripartita va ai materiali (agli immateriali senza `sp03`),

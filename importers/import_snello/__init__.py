@@ -631,6 +631,9 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
 
                 righe_documento = [r for r in righe_documento if not riga_conto(r.text, bool(r.amounts))]
             letture = {"sp": 1, "ce": 1}
+            from importers.import_snello.rimanenze_stampate import riporta, stampate
+            from importers.import_snello.verifica import soglia_tappo
+            blocco_rimanenze = stampate(righe_documento)
 
             # Ruling (c) addendum, Task 18 (owner, dopo la diagnosi AMBIENTA §7-8): un
             # "riclassificato con codici IVCEE" che e' ANCHE schema di legge coi totali
@@ -700,6 +703,13 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
                     [q, str(sum((v for p, v in _uniche if p == q), Decimal(0)).quantize(Decimal("0.01")))]
                     for q in gia_nettati]
                 prior = da_coppie(coppie_precedente) if coppie_precedente else None
+                # SUP-18 (#68): le rimanenze contro il «Totale Rimanenze» stampato. Il modello
+                # puo' nominare C.III un totale staccato dalla sua intestazione da un salto pagina;
+                # il documento lo prova e lo si riporta in C.I, o si dichiara il divario.
+                rimanenze = {"corrente": riporta(bs, blocco_rimanenze, 0, soglia_tappo())}
+                if prior is not None:
+                    rimanenze["precedente"] = riporta(prior[0], blocco_rimanenze, 1, soglia_tappo())
+                diag["rimanenze_stampate"] = rimanenze
                 return bs, ce, diag, prior, stampati
 
             sp_res, ce_res = _leggi_sp_e_ce()

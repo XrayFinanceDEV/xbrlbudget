@@ -45,10 +45,22 @@ deviazione dal piano — quasi tutte trovate provando in browser, non in review:
 | `workflow` | `"bilancio"` \| `"startup"` |
 | `companyId` | l'azienda; `null` finché non la si sceglie o crea in Anagrafiche |
 | `fiscalYear`, `periodMonths` | l'anno importato e il suo periodo (12 = annuale) |
-| `infrannualeScenarioId` | lo scenario infrannuale, creato all'import |
+| `infrannualeScenarioId` | lo scenario infrannuale, creato al primo import e **riusato** quando il bilancio si ricarica (sotto) |
 | `budgetScenarioId` | lo scenario budget, creato dal ponte verso il previsionale |
 | `analysisStep` | la tab attiva dentro `/pratica` |
 | `rettificheConfirmed` | `{ storico, verifica }` — **una cache**, vedi sotto |
+
+**Ricaricare il bilancio nella stessa pratica** (2026-12-21). La scheda Import resta raggiungibile
+dopo l'import (stepper, o «Ricarica il bilancio» in Rettifiche) e, se la pratica ha già un bilancio,
+lo dichiara e avvisa che un altro file lo sostituisce. Il backend sostituisce l'anno in place, quindi
+`createScenarioAndAdvance` **riusa** lo scenario infrannuale della pratica quando azienda, anno e
+periodo coincidono (`lib/pratica-reimport.ts`); prima ne creava uno a ogni import, e l'azienda si
+riempiva di pratiche gemelle sullo stesso `FinancialYear`. Con anno o periodo diversi nasce uno
+scenario nuovo e `budgetScenarioId` torna `null`: un budget costruito su un altro anno non è più di
+questa pratica. A ogni import `rettificheConfirmed` torna `false`, perché l'anno nuovo non ha
+conferme; l'effetto sulle schede lo riallinea poi dal server (un anno precedente non sostituito
+tiene la sua conferma). L'anno precedente letto dalla seconda colonna sostituisce quello salvato solo
+se la nuova lettura passa il controllo (`_should_import_prior`).
 
 Tre proprietà da non perdere di vista:
 

@@ -72,6 +72,21 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
             'cespite (' + ', '.join(f'{campo} eccedenza {v}' for campo, v in tagliate)
             + '). E\' un errore del documento: l\'immobilizzazione netta e\' stata portata a '
             'zero e l\'eccedenza resta come sbilancio dichiarato - correggere in Rettifiche.')
+    # SUP-18 (#68): le rimanenze contro il «Totale Rimanenze» stampato (import_snello.rimanenze_stampate)
+    _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
+    for anno, esito in (diag.get('rimanenze_stampate') or {}).items():
+        stato = (esito or {}).get('stato')
+        if stato == 'riportate_da_sp08':
+            avvisi.append(
+                f'RIMANENZE RIPORTATE IN C.I ({_anni.get(anno, anno)}): la lettura aveva messo '
+                f'{esito["spostato"]} € fra le attivita\' finanziarie che non costituiscono immobilizzazioni '
+                f'(C.III), oltre quanto il documento stampa in quella voce. Riportati nelle voci delle rimanenze stampate, che '
+                f'sommano al «Totale Rimanenze» di {esito["totale_stampato"]} € - verificare in Rettifiche.')
+        elif stato == 'incoerente':
+            avvisi.append(
+                f'RIMANENZE DA VERIFICARE ({_anni.get(anno, anno)}): le rimanenze lette ({esito["letto"]} €) '
+                f'non tornano con il «Totale Rimanenze» stampato ({esito["totale_stampato"]} €). Nessun importo '
+                f'e\' stato spostato - controllare C.I e C.III in Rettifiche.')
     return avvisi
 
 # Decisione del proprietario (2026-11-19): uno sbilancio oltre meta' del totale attivo non e' un bilancio da

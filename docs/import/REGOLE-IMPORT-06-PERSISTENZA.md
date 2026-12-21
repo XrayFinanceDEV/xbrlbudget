@@ -112,6 +112,25 @@ resta quello, con l'avviso `ANNO PRECEDENTE NON SOSTITUITO`. Il record esistente
 durata (`period_months` = mesi, oppure `NULL`/`12`), come vuole la regola di `CLAUDE.md` su
 `period_months`. `result["prior_period_months"]` riporta la durata salvata.
 
+### Quando l'anno precedente sostituisce quello già salvato (dal 2026-12-21)
+
+Un import che legge anche la colonna di confronto trova spesso l'anno precedente già nel DB (un
+import di prima, o lo stesso PDF ricaricato). Lo sostituisce (`_should_import_prior`,
+`importers/import_pdf/verdetti.py`):
+
+- **sempre**, se la nuova lettura quadra e non chiede revisione;
+- se la nuova lettura non quadra, **solo** quando il record salvato è a sua volta da rivedere
+  (`validation_status` `unbalanced` o `review_required`) e l'utente non vi ha registrato rettifiche:
+  le conferme non contano, ogni altra voce del giornale sì, quadratura iniziale compresa; un giornale
+  illeggibile vale come rettifiche presenti (`_prior_esistente_sostituibile`). L'avviso è
+  `ANNO PRECEDENTE SOSTITUITO`.
+
+Altrimenti resta il record di prima. Un anno `verified`, `legacy`, `draft` o promosso non lo
+sostituisce mai una lettura che non quadra. Il caso che ha portato la seconda regola è SUP-18 (#68):
+ricaricando il PDF dopo la correzione dell'estrattore il 2025 si rinfrescava e il 2024 no, perché il
+record letto prima della correzione era da rivedere quanto la lettura nuova, e vinceva sempre il
+vecchio.
+
 ### La provenienza si legge a posteriori
 
 Un import non ordinario resta riconoscibile **dopo**, senza rieseguirlo, da due posti:

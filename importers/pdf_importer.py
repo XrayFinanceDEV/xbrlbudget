@@ -28,7 +28,7 @@ from importers.import_pdf.verdetti import (
     _avvisi_fondi_snello, _avviso_comparato_non_letto, _avviso_risultato_anno_prima_conti,
     _avviso_risultato_in_apertura, _avviso_risultato_ricostruito, _classify_balance_failure,
     _declared_totals_contradiction, _it_amount, _resolve_validation_status, _rifiuta_lettura_non_riuscita,
-    _rifiuta_passivo_non_letto, _should_import_prior, _single_year_read_prior_column,
+    _prior_esistente_sostituibile, _rifiuta_passivo_non_letto, _should_import_prior, _single_year_read_prior_column,
     _snello_squadrato_reason, _validation_report_payload,
 )
 from importers.import_pdf.estrattori import (
@@ -1678,9 +1678,13 @@ def import_pdf_balance_sheet(
                     else (FinancialYear.period_months == None) | (FinancialYear.period_months == 12),
                 ).first()
 
+                _prior_fresh_valid = fresh_prior_balances and not _prior_residual_report.get('requires_review')
+                _prior_sostituibile = existing_prior is not None and _prior_esistente_sostituibile(
+                    existing_prior.validation_status, existing_prior.rettifiche_log
+                )
                 _prior_ok = _should_import_prior(
-                    fresh_prior_balances and not _prior_residual_report.get('requires_review'), _prior_q.is_empty,
-                    has_existing=existing_prior is not None,
+                    _prior_fresh_valid, _prior_q.is_empty,
+                    has_existing=existing_prior is not None, existing_replaceable=_prior_sostituibile,
                 )
                 if _prior_ok and durata_ignota and existing_prior is not None:
                     # senza la data non si sa se e' l'anno intero: un anno intero gia' presente non
@@ -1695,6 +1699,7 @@ def import_pdf_balance_sheet(
                     logger.info(
                         f"Prior year {prior_fiscal_year} extraction is not accounting-valid — "
                         f"{'keeping existing record' if existing_prior else 'not importing it'}"
+                        f"{' (verified or user-adjusted)' if existing_prior else ''}"
                     )
                     prior_year_imported = existing_prior is not None
                     warnings.append(
@@ -1702,6 +1707,13 @@ def import_pdf_balance_sheet(
                         + "; ".join([*_prior_q.warnings, *_prior_residual_report.get('warnings', [])])
                     )
                 else:
+                    if existing_prior is not None and not _prior_fresh_valid:
+                        # SUP-18: il record di prima non quadrava e nessuno lo aveva rettificato
+                        warnings.append(
+                            f"ANNO PRECEDENTE SOSTITUITO [{prior_fiscal_year}]: il {prior_fiscal_year} gia' "
+                            f"salvato non quadrava e non aveva rettifiche, quindi lo sostituisce la nuova "
+                            f"lettura, anche se va ancora rivista in Rettifiche."
+                        )
                     if not fresh_prior_balances:
                         warnings.append(
                             f"{_UNBALANCED_WARNING_PREFIX} [ANNO PRECEDENTE "
@@ -1727,7 +1739,8 @@ def import_pdf_balance_sheet(
                     # (budget_297 2024: old import had inflated reserves; re-import now refreshes it).
                     if existing_prior:
                         logger.info(
-                            f"Prior year {prior_fiscal_year} exists; replacing with fresh balancing extraction"
+                            f"Prior year {prior_fiscal_year} exists; replacing with fresh "
+                            f"{'balancing' if _prior_fresh_valid else 'extraction (old record unbalanced, no rettifiche)'}"
                         )
                         if existing_prior.balance_sheet:
                             db.delete(existing_prior.balance_sheet)

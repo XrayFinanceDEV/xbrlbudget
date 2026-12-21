@@ -101,6 +101,7 @@ import {
   praticaRehydrationFailure,
   type PraticaRehydrationFailure,
 } from "@/lib/pratica-rehydration";
+import { scenarioInfrannualeRiusabile } from "@/lib/pratica-reimport";
 import {
   MONTH_LABELS,
   formatEuro,
@@ -580,13 +581,29 @@ export default function InfraannualePage() {
     }
   ) => {
     const refYear = fiscalYear - 1;
-    const scenarioData = await createBudgetScenario(companyId, {
-      company_id: companyId,
-      name: `Infrannuale ${periodMonths}M ${fiscalYear}`,
-      base_year: refYear,
-      scenario_type: "infrannuale",
-      period_months: periodMonths,
-    });
+    // Ricarica nella stessa pratica: il backend ha sostituito l'anno in place, quindi lo scenario
+    // della pratica descrive ancora questo bilancio se anno e periodo non sono cambiati. Crearne
+    // uno a ogni ricarica riempiva l'azienda di pratiche gemelle sullo stesso FinancialYear.
+    const precedenteId = pratica?.infrannualeScenarioId ?? null;
+    let precedente: BudgetScenario | null = null;
+    if (precedenteId != null) {
+      try {
+        precedente = await getBudgetScenario(companyId, precedenteId);
+      } catch {
+        precedente = null; // non c'e' piu' (o non si legge): se ne crea uno nuovo
+      }
+    }
+    const riusato = scenarioInfrannualeRiusabile(precedente, companyId, fiscalYear, periodMonths);
+    const scenarioData =
+      riusato && precedente
+        ? precedente
+        : await createBudgetScenario(companyId, {
+            company_id: companyId,
+            name: `Infrannuale ${periodMonths}M ${fiscalYear}`,
+            base_year: refYear,
+            scenario_type: "infrannuale",
+            period_months: periodMonths,
+          });
     setScenario(scenarioData);
     setImportResult((previous) => ({
       companyId,
@@ -602,13 +619,20 @@ export default function InfraannualePage() {
     // wizard. periodMonths va scritto per intero (anche 12) — pratica-steps.ts
     // usa il valore letterale per nascondere lo step Proiezione sul bilancio
     // annuale; normalizzarlo a undefined (come fa l'hook rettifiche) rompe quel confronto.
+    // L'anno appena importato non ha rettifiche confermate: lo stepper non deve sbloccare il
+    // Confronto sulla conferma del bilancio sostituito (l'effetto sulle schede lo riallinea poi
+    // dal server). Un budget nato da un altro anno o periodo non e' piu' di questa pratica.
     updatePratica({
       companyId,
       fiscalYear,
       periodMonths,
       infrannualeScenarioId: scenarioData.id,
+      rettificheConfirmed: { verifica: false, storico: false },
+      ...(precedenteId != null && !riusato ? { budgetScenarioId: null } : {}),
     });
-    toast.success(`Importazione completata: ${companyName}`);
+    toast.success(
+      riusato ? `Bilancio ricaricato: ${companyName}` : `Importazione completata: ${companyName}`,
+    );
     setActiveTab("rettifiche");
   };
 
@@ -1608,6 +1632,28 @@ export default function InfraannualePage() {
                 </div>
               ) : (
                 <div className="space-y-3">
+                {pratica?.fiscalYear != null && pratica.infrannualeScenarioId != null && !importing && (
+                  <Alert>
+                    <RotateCcw className="h-4 w-4" />
+                    <AlertTitle>
+                      Bilancio già importato: {pratica.fiscalYear}
+                      {pratica.periodMonths != null && pratica.periodMonths < 12
+                        ? `, ${pratica.periodMonths} mesi`
+                        : ""}
+                    </AlertTitle>
+                    <AlertDescription className="space-y-1">
+                      <p>
+                        Caricando un altro file lo sostituisci in questa pratica: le rettifiche fatte
+                        su quell&apos;anno si perdono e vanno riconfermate.
+                      </p>
+                      <p>
+                        L&apos;anno precedente letto dalla seconda colonna sostituisce quello già
+                        salvato se la nuova lettura quadra, oppure se quello di prima non quadrava e
+                        non aveva rettifiche; altrimenti resta quello di prima.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {rifiuto && !importing && (
                   <Alert variant="destructive">
                     <AlertTriangle className="h-4 w-4" />
@@ -1724,6 +1770,14 @@ export default function InfraannualePage() {
                 : " per proseguire."}
             </span>
           )}
+        </div>
+
+        {/* La ricarica sta nella scheda Import; da qui ci si arriva senza cercarla nello stepper. */}
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={() => setActiveTab("import")}>
+            <Upload className="h-4 w-4 mr-2" />
+            Ricarica il bilancio
+          </Button>
         </div>
 
         <Tabs value={subTab} onValueChange={(v) => setSubTab(v as "storico" | "verifica")} className="space-y-4">

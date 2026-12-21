@@ -186,6 +186,39 @@ def test_prior_sbilanciato_non_sovrascrive_un_record_esistente():
 def test_prior_vuoto_non_si_importa_mai():
     assert _should_import_prior(False, True, has_existing=False) is False
     assert _should_import_prior(False, True, has_existing=True) is False
+    assert _should_import_prior(False, True, has_existing=True, existing_replaceable=True) is False
+
+
+def test_prior_sbilanciato_sostituisce_un_record_che_non_quadra_nemmeno_lui():
+    # SUP-18: ricaricando il PDF il 2024 non si rinfrescava mai, perche' il record di prima
+    # (letto prima della correzione) era a sua volta da rivedere.
+    assert _should_import_prior(False, False, has_existing=True, existing_replaceable=True) is True
+
+
+from importers.import_pdf.verdetti import _prior_esistente_sostituibile
+
+
+def test_sostituibile_solo_un_anno_da_rivedere():
+    assert _prior_esistente_sostituibile("unbalanced", None) is True
+    assert _prior_esistente_sostituibile("review_required", "[]") is True
+    for stato in ("verified", "legacy", "draft", None):
+        assert _prior_esistente_sostituibile(stato, None) is False
+
+
+def test_le_conferme_non_sono_rettifiche():
+    log = '[{"entry_type": "confirm"}, {"entry_type": "confirm"}]'
+    assert _prior_esistente_sostituibile("review_required", log) is True
+
+
+def test_una_rettifica_dell_utente_protegge_il_record():
+    for voce in ('{"entry_type": null}', '{"entry_type": "quadratura_iniziale"}', '{}'):
+        log = f'[{{"entry_type": "confirm"}}, {voce}]'
+        assert _prior_esistente_sostituibile("unbalanced", log) is False
+
+
+def test_un_giornale_illeggibile_protegge_il_record():
+    assert _prior_esistente_sostituibile("unbalanced", "non json") is False
+    assert _prior_esistente_sostituibile("unbalanced", '{"a": 1}') is False
 
 
 # --- Task 17 (decisione del proprietario, 2026-09-27) --------------------------------------

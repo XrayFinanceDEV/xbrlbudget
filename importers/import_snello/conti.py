@@ -934,7 +934,42 @@ def da_coppie(coppie):
         importi[codice] += v
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
     diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
+    diag["imposte_segno_dal_risultato"] = _imposte_col_segno_stampato(ce, diag)
     return bs, ce, diag
+
+
+# Lo scarto ammesso fra l'utile del CE e il «21) Utile (Perdita)» stampato: gli schemi abbreviati stampano
+# all'euro, e la somma di voci arrotondate puo' scostarsi di un euro dal risultato arrotondato.
+_TOLLERANZA_RISULTATO = Decimal("1")
+
+
+def _imposte_col_segno_stampato(ce: dict, diag: dict) -> list | None:
+    """Le imposte stampate negative tornano negative quando e' il risultato stampato a dirlo.
+
+    ``ce20`` sta fra i campi a segno fisso: molti documenti stampano le imposte col meno solo per
+    presentazione, come gli oneri finanziari. Ma con le imposte anticipate (una perdita fiscale
+    riportabile) il «20) Imposte sul reddito» e' davvero un provento, e il valore assoluto lo
+    trasforma in un costo: l'utile del CE si sposta di due volte le imposte rispetto al risultato
+    stampato (SUP-18, #68). Il segno letto si rimette solo se
+    con lui l'utile del CE chiude sul «21) Utile (Perdita)» stampato e col valore assoluto no: e'
+    il totale stampato a decidere, non la didascalia. Restituisce [letto, forzato, risultato
+    stampato] quando corregge, None altrimenti.
+    """
+    stampato = diag.get("risultato_stampato")
+    righe = [r for r in diag.get("ce_segno_forzato", []) if r[1] == "ce20"]
+    if stampato is None or not righe:
+        return None
+    campo = NOMI["ce20"]
+    forzato = ce.get(campo, Decimal(0))
+    letto = forzato + sum((Decimal(r[2]) - Decimal(r[3]) for r in righe), Decimal(0))
+    stampato = Decimal(stampato)
+    utile_forzato = calculate_ce_result(ce).net_profit
+    utile_letto = calculate_ce_result({**ce, campo: letto}).net_profit
+    if (abs(utile_letto - stampato) <= _TOLLERANZA_RISULTATO
+            and abs(utile_forzato - stampato) > _TOLLERANZA_RISULTATO):
+        ce[campo] = letto
+        return [str(letto.quantize(_C)), str(forzato.quantize(_C)), str(stampato.quantize(_C))]
+    return None
 
 
 # Oltre questo numero di fondi candidati le combinazioni (2**n) non si provano: nessuna

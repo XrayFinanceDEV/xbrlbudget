@@ -942,7 +942,15 @@ simmetrico. Ogni segno corretto finisce in `diag["ce_segno_forzato"]`
     valore assoluto l'utile CE si allontanava da quello dello SP del doppio (2026-10-03);
   - tutto il resto prende il **valore assoluto**: oneri finanziari (la sezione C stampa spesso
     «17) interessi e altri oneri finanziari» col meno solo per presentazione, budget_289),
-    imposte, svalutazioni B.10.c/d, proventi e ricavi a segno fisso.
+    imposte, svalutazioni B.10.c/d, proventi e ricavi a segno fisso;
+  - **eccezione per le imposte** (`_imposte_col_segno_stampato`, SUP-18/#68, 2026-12-21): con le
+    imposte anticipate su una perdita fiscale il «20) Imposte» è davvero un provento, e il valore
+    assoluto lo fa diventare un costo. Il segno letto si rimette solo se con lui l'utile del CE
+    chiude sul «21) Utile (Perdita)» stampato (entro 1 €, l'arrotondamento all'euro degli schemi
+    abbreviati) e col valore assoluto no: decide il risultato stampato, non la didascalia. Senza
+    risultato stampato resta il valore assoluto. Si dichiara in
+    `diag["imposte_segno_dal_risultato"]` (`[letto, forzato, risultato stampato]`, `None` se
+    nulla cambia).
 - **Modo `"conti"`** (`da_foglie`). Con due colonne fisiche si vota per conteggio quale colonna è
   normale per i costi e quale per i ricavi: una foglia sulla propria colonna porta il segno letto
   così com'è, una foglia sulla colonna dell'altra famiglia è sempre una riduzione. Con una colonna

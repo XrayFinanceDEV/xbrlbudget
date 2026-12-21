@@ -427,25 +427,47 @@ IMMOBILIZZAZIONI = ("sp02", "sp03", "sp04")
 
 
 # da importers/import_snello/conti.py:_netta_fondi_negativi, main c57e232
+def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
+    from importers.import_snello.percorsi import NOMI
+    from importers.iv_cee_hierarchy import detail_fields
+
+    pieno = NOMI.get(aggregato)
+    if not pieno:
+        return []
+    codici = [d.split("_")[0] for d in detail_fields(pieno)]
+    return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
+
+
 def netta_fondi_negativi(importi: dict) -> dict:
     """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'importo si sposta sul
-    valore diretto dell'aggregato e il dettaglio sparisce - senza dettaglio si netta
-    all'aggregato."""
+    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
+    totale - la somma di tutti i suoi dettagli - e i dettagli spariscono (decisione del proprietario
+    2026-12-21, SUP-18/#68: vedi la docstring in conti.py)."""
     from importers.import_snello.percorsi import NOMI
     from importers.iv_cee_hierarchy import detail_fields
 
     importi = dict(importi)
     for aggregato in IMMOBILIZZAZIONI:
-        pieno = NOMI.get(aggregato)
-        if not pieno:
+        if not _dettagli_negativi(importi, aggregato):
             continue
-        for dettaglio_pieno in detail_fields(pieno):
-            codice = dettaglio_pieno.split("_")[0]
-            v = importi.get(codice)
-            if v is not None and v < 0:
-                importi[aggregato] = importi.get(aggregato, Decimal(0)) + importi.pop(codice)
+        totale = importi.get(aggregato, Decimal(0))
+        for c in (d.split("_")[0] for d in detail_fields(NOMI[aggregato])):
+            if c in importi:
+                totale += importi.pop(c)
+        importi[aggregato] = totale
     return importi
+
+
+# da importers/import_snello/conti.py:_immobilizzazioni_solo_totale
+def immobilizzazioni_solo_totale(importi: dict) -> list:
+    from importers.import_snello.percorsi import NOMI
+
+    out = []
+    for aggregato in IMMOBILIZZAZIONI:
+        negativi = _dettagli_negativi(importi, aggregato)
+        if negativi:
+            out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
+    return out
 
 
 # da importers/import_snello/conti.py:_clamp_immobilizzazioni_negative, main c57e232

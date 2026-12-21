@@ -275,6 +275,22 @@ sbilancio dichiarato, mai spostata altrove. L'importatore la dichiara in
 STORICO», che nomina il campo e l'eccedenza (`pdf_importer._avvisi_fondi_snello`): prima vedeva
 solo un generico «bilancio sbilanciato di 86,25».
 
+### Sotto-voce di immobilizzazione negativa: resta solo il totale (dal 2026-12-21)
+
+Un documento può stampare **negativa una sotto-voce** di immobilizzazioni con l'aggregato positivo
+(SUP-18, #68: «2) Impianti e macchinario» col fondo oltre il costo, dentro un «Totale
+Immobilizzazioni materiali» positivo). Il totale è giusto e si tiene com'è stampato; la sotto-voce
+negativa non è una voce IV-CEE valida. Decisione del proprietario: l'aggregato si salva **solo come
+totale**, somma di tutti i suoi dettagli negativo compreso, e i dettagli si azzerano
+(`netta_fondi_negativi` in `importers/import_snello/conti.py`, copia in
+`importers/lettore/_ereditati.py` con test di deriva). A valle il totale senza dettaglio finisce nel
+secchio di ripiego dell'aggregato (per `sp03`, `sp03d` altri beni), come ogni import per soli
+aggregati. Prima spariva solo il dettaglio negativo: il totale restava giusto, ma i dettagli rimasti
+sommavano più dell'aggregato, la gerarchia risultava incoerente e il previsionale si bloccava.
+Ripartire il negativo sugli altri dettagli inventerebbe una ripartizione che nessuno ha letto.
+Si dichiara in `diag["immobilizzazioni_solo_totale"]` (`[[aggregato, [dettagli negativi]]]`) e
+l'utente legge «IMMOBILIZZAZIONI SENZA DETTAGLIO»; il dettaglio, se serve, si ripartisce in Rettifiche.
+
 ### L'applicazione è atomica
 
 Il netting scrive su più campi (sp02, sp03, i secchi dei debiti). La fase di scrittura fotografa

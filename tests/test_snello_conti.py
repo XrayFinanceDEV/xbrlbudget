@@ -1245,3 +1245,31 @@ def test_la_voce_a_esclusa_con_le_sotto_voci_lette_resta_esclusa():
     assert ce["ce01_ricavi_vendite"] == D("900.00")
     assert diag["valore_produzione_da_escluso"] == []
     assert ["1", "X", "950.00"] in diag["escluse"]
+
+
+# --- SUP-18 (#68), decisione del proprietario 2026-12-21: una sotto-voce di immobilizzazione ----
+# --- negativa (fondo oltre il costo) lascia solo il totale dell'aggregato ----------------------
+# Cifre inventate. Terreni 100, impianti 80 lordi con 110 di fondo (-30 netti), attrezzature 50:
+# il documento stampa «Totale Immobilizzazioni materiali» 120.
+
+
+def test_sotto_voce_negativa_lascia_solo_il_totale_e_si_dichiara():
+    bs, _, diag = da_coppie([
+        ("SPA.B.II.1", D("100")), ("SPA.B.II.2", D("80")), ("SPA.B.II.2.F", D("110")),
+        ("SPA.B.II.3", D("50")), ("SPP.D.7", D("120")),
+    ])
+    assert bs["sp03_immob_materiali"] == D("120.00")
+    for dettaglio in ("sp03a_terreni_fabbricati", "sp03b_impianti_macchinari", "sp03c_attrezzature"):
+        assert bs.get(dettaglio, D("0")) == D("0")
+    assert diag["immobilizzazioni_solo_totale"] == [["sp03_immob_materiali", ["sp03b_impianti_macchinari"]]]
+    assert diag["immobilizzazioni_negative_tagliate"] == []
+
+
+def test_sotto_voci_positive_restano_e_non_si_dichiara_nulla():
+    bs, _, diag = da_coppie([
+        ("SPA.B.II.1", D("100")), ("SPA.B.II.2", D("80")), ("SPA.B.II.2.F", D("30")),
+        ("SPP.D.7", D("150")),
+    ])
+    assert bs["sp03a_terreni_fabbricati"] == D("100.00")
+    assert bs["sp03b_impianti_macchinari"] == D("50.00")
+    assert diag["immobilizzazioni_solo_totale"] == []

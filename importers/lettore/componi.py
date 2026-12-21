@@ -17,7 +17,8 @@ from calculations.ce_result import calculate_ce_result
 from importers.import_snello import percorsi
 from importers.lettore import tavola
 from importers.lettore._ereditati import (FONDO_AMM_HEAD_RE, clamp_immobilizzazioni_negative, dettaglio_sp02,
-                                          dettaglio_sp03, netta_fondi_negativi)
+                                          dettaglio_sp03, immobilizzazioni_solo_totale,
+                                          netta_fondi_negativi)
 from importers.lettore.classifica import Classe
 from importers.import_snello.verifica import soglia as soglia_adozione
 from importers.lettore.diagnosi import TOLLERANZA_ARROTONDAMENTO
@@ -44,6 +45,7 @@ class Composizione:
     tagliate: list = field(default_factory=list)      # [[campo, eccedenza]]: fondo oltre il cespite, azzerato
     spostati: Decimal = _ZERO        # massa dei saldi negativi passati all'altro lato (D12): attivo e passivo composti
                                      # ne salgono entrambi, i totali stampati no
+    solo_totale: list = field(default_factory=list)   # [[aggregato, [dettagli negativi]]]: tenuto solo come totale
 
 
 def lato_sp(f: Foglia) -> str | None:
@@ -473,4 +475,4 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
     if abs(att - pas) > soglia:
         blocchi.append("pareggio")
     return Composizione(bs, ce, scarti, blocchi, chiusure, senza_classe, att - pas, sp13_da, scelte,
-                        rettifiche, tagliate, spostati)
+                        rettifiche, tagliate, spostati, immobilizzazioni_solo_totale(importi))

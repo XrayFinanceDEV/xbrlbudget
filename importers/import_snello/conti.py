@@ -145,22 +145,48 @@ def _segno_ce_legge(codice: str, valore: Decimal, testo: str, convenzione: int,
     return abs(valore)
 
 
+def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
+    """I codici brevi dei dettagli di un'immobilizzazione (sp02/sp03/sp04) negativi dopo il fondo."""
+    pieno = NOMI.get(aggregato)
+    if not pieno:
+        return []
+    codici = [d.split("_")[0] for d in detail_fields(pieno)]
+    return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
+
+
 def _netta_fondi_negativi(importi: dict) -> dict:
     """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'importo si sposta sul
-    valore diretto dell'aggregato e il dettaglio sparisce - senza dettaglio si netta
-    all'aggregato."""
+    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
+    totale - la somma di tutti i suoi dettagli, negativo compreso - e i dettagli spariscono.
+
+    Decisione del proprietario (2026-12-21, SUP-18/#68): prima spariva il solo dettaglio negativo e il suo
+    importo passava sul valore diretto dell'aggregato. Il totale restava giusto, ma i dettagli rimasti
+    sommavano piu' dell'aggregato: gerarchia incoerente, anno da rivedere e previsionale bloccato. Un
+    dettaglio negativo non e' una voce IV-CEE valida, e ripartirlo sugli altri inventerebbe una
+    ripartizione che nessuno ha letto: si rinuncia al dettaglio di quell'aggregato e lo si dichiara
+    (``_immobilizzazioni_solo_totale``)."""
     importi = dict(importi)
     for aggregato in _IMMOBILIZZAZIONI:
-        pieno = NOMI.get(aggregato)
-        if not pieno:
+        if not _dettagli_negativi(importi, aggregato):
             continue
-        for dettaglio_pieno in detail_fields(pieno):
-            codice = dettaglio_pieno.split("_")[0]
-            v = importi.get(codice)
-            if v is not None and v < 0:
-                importi[aggregato] = importi.get(aggregato, Decimal(0)) + importi.pop(codice)
+        codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
+        totale = importi.get(aggregato, Decimal(0))
+        for c in codici:
+            if c in importi:
+                totale += importi.pop(c)
+        importi[aggregato] = totale
     return importi
+
+
+def _immobilizzazioni_solo_totale(importi: dict) -> list:
+    """[[aggregato, [dettagli negativi]]] per ogni immobilizzazione che ``_netta_fondi_negativi``
+    tiene solo come totale: sempre dichiarata, anche vuota."""
+    out = []
+    for aggregato in _IMMOBILIZZAZIONI:
+        negativi = _dettagli_negativi(importi, aggregato)
+        if negativi:
+            out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
+    return out
 
 
 def _clamp_immobilizzazioni_negative(bs: dict) -> list:
@@ -684,6 +710,7 @@ def da_foglie(foglie):
             importi[codice] += -v if contro else v
     if pregresso:
         importi["sp12g"] += pregresso.quantize(_C)
+    diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
     diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
 
@@ -932,6 +959,7 @@ def da_coppie(coppie):
             importi[codice] += v_applicato
             continue
         importi[codice] += v
+    diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
     diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
     diag["imposte_segno_dal_risultato"] = _imposte_col_segno_stampato(ce, diag)

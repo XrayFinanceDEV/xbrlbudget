@@ -26,3 +26,12 @@ def test_il_fondo_gia_nettato_si_dichiara_ancora():
 def test_senza_diagnostica_nessun_avviso():
     assert _avvisi_fondi_snello({}) == []
     assert _avvisi_fondi_snello({"fondi_gia_nettati": [], "immobilizzazioni_negative_tagliate": []}) == []
+
+
+def test_una_sotto_voce_negativa_dice_che_resta_solo_il_totale():
+    # SUP-18 (#68), decisione del proprietario 2026-12-21
+    avvisi = _avvisi_fondi_snello({"immobilizzazioni_solo_totale": [
+        ["sp03_immob_materiali", ["sp03b_impianti_macchinari"]]]})
+    assert len(avvisi) == 1
+    assert avvisi[0].startswith("IMMOBILIZZAZIONI SENZA DETTAGLIO")
+    assert "sp03b_impianti_macchinari" in avvisi[0] and "sp03_immob_materiali" in avvisi[0]

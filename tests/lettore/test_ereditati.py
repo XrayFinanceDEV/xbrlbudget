@@ -193,7 +193,13 @@ def test_deriva_table_html_parser():
 IMPORTI_FONDI = [
     {}, {"sp03b": Decimal("-200"), "sp03": Decimal("50")}, {"sp02a": Decimal("10"), "sp02g": Decimal("-5")},
     {"sp04d": Decimal("-1"), "sp06a": Decimal("-3")}, {"sp03": Decimal("-7")}, {"sp03b": Decimal("0")},
+    {"sp03a": Decimal("100"), "sp03b": Decimal("-30"), "sp03c": Decimal("50")},
 ]
+
+
+def test_deriva_immobilizzazioni_solo_totale():
+    for imp in IMPORTI_FONDI:
+        assert e.immobilizzazioni_solo_totale(dict(imp)) == conti_snello._immobilizzazioni_solo_totale(dict(imp))
 
 
 def test_deriva_netta_fondi_negativi():

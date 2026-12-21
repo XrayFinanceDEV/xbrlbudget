@@ -73,6 +73,15 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
             'cespite (' + ', '.join(f'{campo} eccedenza {v}' for campo, v in tagliate)
             + '). E\' un errore del documento: l\'immobilizzazione netta e\' stata portata a '
             'zero e l\'eccedenza resta come sbilancio dichiarato - correggere in Rettifiche.')
+    solo_totale = diag.get('immobilizzazioni_solo_totale')
+    if solo_totale:
+        # SUP-18 (#68), decisione del proprietario 2026-12-21: un dettaglio negativo -> solo il totale
+        avvisi.append(
+            'IMMOBILIZZAZIONI SENZA DETTAGLIO: il documento stampa una sotto-voce negativa (il fondo '
+            'ammortamento supera il costo: ' + ', '.join(', '.join(neg) for _, neg in solo_totale)
+            + '), che non e\' una voce valida. Si e\' salvato solo il totale di '
+            + ', '.join(agg for agg, _ in solo_totale)
+            + ', che resta quello stampato; ripartirlo in Rettifiche se serve il dettaglio.')
     # SUP-18 (#68): le rimanenze contro il «Totale Rimanenze» stampato (import_snello.rimanenze_stampate)
     _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
     for anno, esito in (diag.get('rimanenze_stampate') or {}).items():

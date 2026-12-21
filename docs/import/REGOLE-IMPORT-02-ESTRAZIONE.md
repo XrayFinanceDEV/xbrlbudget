@@ -1351,7 +1351,8 @@ il lettore gira sul solo PDF.
    colonna la conta (sul dettaglio se noto, altrimenti sull'aggregato: «senza dettaglio si netta all'aggregato»):
    attivo e passivo scendono della stessa massa e il pareggio resta. Poi le regole della lettura del modello, riusate
    tali e quali da `conti.py` (copie in `_ereditati.py` con test di deriva): un dettaglio di `sp02`/`sp03`/`sp04`
-   rimasto negativo passa all'aggregato (`netta_fondi_negativi`), un aggregato ancora negativo si azzera e
+   rimasto negativo lascia l'aggregato solo come totale, senza dettagli (`netta_fondi_negativi`, dal 2026-12-21,
+   vedi pagina 03 «Sotto-voce di immobilizzazione negativa»), un aggregato ancora negativo si azzera e
    l'eccedenza si dichiara (`clamp_immobilizzazioni_negative` → `diagnostica["immobilizzazioni_negative_tagliate"]`,
    nelle anomalie del report come per la lettura del modello) e resta sbilancio dichiarato, mai spostata. I totali stampati sono
    **lordi**: la massa rettificata si dichiara in `_netted_contra` (la chiave del percorso C) e si toglie dai totali

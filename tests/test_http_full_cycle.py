@@ -224,6 +224,8 @@ def test_cross_user_isolation_is_a_404(client, tmp_path):
 
 
 def test_rettifiche_log_cap_is_enforced_over_http(client, tmp_path):
+    from backend.app.api.v1.financial_years import RETTIFICHE_LOG_MAX
+
     company_id = _import_pdf(client, tmp_path, "user-a", "CAP RETTIFICHE SRL")
     entries = [
         {
@@ -237,7 +239,7 @@ def test_rettifiche_log_cap_is_enforced_over_http(client, tmp_path):
             "explanation": "x",
             "created_at": "2026-07-21T09:00:00Z",
         }
-        for i in range(21)
+        for i in range(RETTIFICHE_LOG_MAX + 1)
     ]
     response = client.put(
         f"/api/v1/companies/{company_id}/years/2026/adjustments",
@@ -246,7 +248,7 @@ def test_rettifiche_log_cap_is_enforced_over_http(client, tmp_path):
         headers=_auth("user-a"),
     )
     assert response.status_code == 400
-    assert "20" in response.json()["detail"]
+    assert str(RETTIFICHE_LOG_MAX) in response.json()["detail"]
 
 
 def test_delete_company_cascades_everything(client, tmp_path):

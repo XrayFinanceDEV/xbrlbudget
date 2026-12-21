@@ -63,6 +63,17 @@ tiene la sua conferma). L'anno precedente letto dalla seconda colonna sostituisc
 se la nuova lettura passa il controllo, oppure se quello salvato non quadrava nemmeno lui e non ha
 rettifiche dell'utente (`_should_import_prior`, `_prior_esistente_sostituibile`; regola in
 `docs/import/REGOLE-IMPORT-06-PERSISTENZA.md`).
+Il pulsante di caricamento della scheda Import è **sempre** reso: riaprendo una pratica la
+riidratazione ripristina `importResult`, e finché il riquadro verde «Importazione completata» era un
+ramo alternativo al pulsante una pratica già importata non si poteva ricaricare (staging,
+2026-12-21). Con un bilancio già nella pratica il pulsante dice «Ricarica e Continua».
+
+**Eliminare una pratica** (2026-12-21). Ogni riga della home ha un cestino accanto a «Riprendi»:
+`DELETE /companies/{id}/scenarios/{scenario_id}` toglie lo scenario con ipotesi e proiezioni in
+cascata, mentre i bilanci restano sotto l'azienda e servono alle altre pratiche. Se lo scenario è
+quello della pratica aperta (infrannuale o budget), la home chiama `exitPratica()`, altrimenti il
+percorso riprenderebbe uno scenario che il server non ha più. Prima l'unica cancellazione possibile
+era quella dell'intera azienda.
 
 Tre proprietà da non perdere di vista:
 

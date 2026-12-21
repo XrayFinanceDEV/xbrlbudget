@@ -1610,28 +1610,36 @@ export default function InfraannualePage() {
                     </div>
                   </div>
                 </div>
-              ) : importResult && scenario ? (
-                <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800">
-                  <div className="flex items-center gap-2">
-                    <Check className="h-5 w-5 text-green-600 dark:text-green-400" />
-                    <p className="font-medium text-green-800 dark:text-green-300">
-                      Importazione completata: {importResult.companyName}
-                    </p>
-                  </div>
-                  {importResult.ocrEngine && (
-                    <p className="mt-2 text-sm text-green-700 dark:text-green-400">
-                      OCR {importResult.ocrEngine}
-                      {importResult.ocrVersion ? ` ${importResult.ocrVersion}` : ""}
-                      {importResult.extractionMethod ? ` · ${importResult.extractionMethod}` : ""}
-                      {importResult.detailLevel ? ` · dettaglio ${importResult.detailLevel}` : ""}
-                      {typeof importResult.sourceDetailFields === "number"
-                        ? ` (${importResult.sourceDetailFields} campi dalla fonte)`
-                        : ""}
-                    </p>
-                  )}
-                </div>
               ) : (
                 <div className="space-y-3">
+                {/*
+                  Il caricamento resta SEMPRE disponibile: riaprendo una pratica la
+                  riidratazione ripristina `importResult`, e finché il banner verde era
+                  un ramo alternativo al pulsante non c'era modo di ricaricare il bilancio.
+                  Il banner compare solo quando il riquadro «Bilancio già importato» non
+                  dice già la stessa cosa.
+                */}
+                {importResult && scenario && !(pratica?.fiscalYear != null && pratica.infrannualeScenarioId != null) && (
+                  <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800">
+                    <div className="flex items-center gap-2">
+                      <Check className="h-5 w-5 text-green-600 dark:text-green-400" />
+                      <p className="font-medium text-green-800 dark:text-green-300">
+                        Importazione completata: {importResult.companyName}
+                      </p>
+                    </div>
+                    {importResult.ocrEngine && (
+                      <p className="mt-2 text-sm text-green-700 dark:text-green-400">
+                        OCR {importResult.ocrEngine}
+                        {importResult.ocrVersion ? ` ${importResult.ocrVersion}` : ""}
+                        {importResult.extractionMethod ? ` · ${importResult.extractionMethod}` : ""}
+                        {importResult.detailLevel ? ` · dettaglio ${importResult.detailLevel}` : ""}
+                        {typeof importResult.sourceDetailFields === "number"
+                          ? ` (${importResult.sourceDetailFields} campi dalla fonte)`
+                          : ""}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {pratica?.fiscalYear != null && pratica.infrannualeScenarioId != null && !importing && (
                   <Alert>
                     <RotateCcw className="h-4 w-4" />
@@ -1689,7 +1697,9 @@ export default function InfraannualePage() {
                       )}
                       {activeImportMethod === "pdf"
                         ? "Importazione..."
-                        : "Importa e Continua"}
+                        : pratica?.infrannualeScenarioId != null
+                          ? "Ricarica e Continua"
+                          : "Importa e Continua"}
                     </Button>
                   ) : (
                     <Button
@@ -1703,7 +1713,9 @@ export default function InfraannualePage() {
                       )}
                       {activeImportMethod === "xbrl"
                         ? "Importazione XBRL..."
-                        : "Importa XBRL e Continua"}
+                        : pratica?.infrannualeScenarioId != null
+                          ? "Ricarica XBRL e Continua"
+                          : "Importa XBRL e Continua"}
                     </Button>
                   )}
                 </div>

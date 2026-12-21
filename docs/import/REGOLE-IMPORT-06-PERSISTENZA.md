@@ -145,6 +145,13 @@ La ridondanza è voluta e asimmetrica: il `parser_version` è troncato a 50 cara
 portare i motivi, e una sezione **scartata** non lascia traccia nel suffisso. Per sapere *perché*
 un riscatto non è stato tenuto si guarda il report, mai il suffisso.
 
+**Una rettifica non cancella la provenienza** (dal 2026-12-21). `PUT /adjustments` riscrive i
+controlli contabili del `validation_report`, ma le chiavi che dicono come l'anno è stato letto
+(`import_snello`, `lettore`, `ocr`, `vision_rescue`, i fornitori del modello e le altre di
+`_PROVENIENZA_IMPORT` in `backend/app/api/v1/financial_years.py`) restano tali e quali, senza
+riportarne gli avvisi. Prima la prima conferma le cancellava: dopo le Rettifiche non si sapeva più
+come l'anno era stato letto, controllo delle rimanenze stampate compreso (SUP-18).
+
 ## 3. Hash e versione: provenienza, non cache
 
 Questo è il punto più frainteso dell'intero sottosistema, quindi vale enunciarlo chiaramente:

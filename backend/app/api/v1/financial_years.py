@@ -354,6 +354,15 @@ def get_adjustable_financial_year(
 RETTIFICHE_LOG_MAX = 30
 
 
+# Le chiavi di `validation_report` che l'import PDF scrive per dire COME ha letto l'anno
+# (importers/pdf_importer.py): PUT /adjustments le conserva tali e quali.
+_PROVENIENZA_IMPORT = (
+    "import_snello", "lettore", "risultato_stampato", "testo_cifrato", "mineru_contrapposte",
+    "coge_provider", "ivcee_provider", "dettagli_provider", "dettaglio_dal_modello",
+    "ocr", "vision_rescue",
+)
+
+
 def _countable_log_entries(log) -> int:
     """Quante voci del log contano contro il cap.
 
@@ -514,6 +523,14 @@ def save_adjustments(
             validation_payload["macro_analysis"] = _prior_report["macro_analysis"]
             if isinstance(_prior_report['macro_analysis'], dict):
                 validation_payload['warnings'].extend(_prior_report['macro_analysis'].get('warnings', []))
+        if isinstance(_prior_report, dict):
+            # La provenienza dell'import descrive il documento letto, non i valori di adesso:
+            # resta com'era, senza riportarne gli avvisi. Prima la prima rettifica salvata la
+            # cancellava, e con lei `import_snello` (anche `diag.rimanenze_stampate`, SUP-18):
+            # dopo una conferma non si sapeva piu' come l'anno era stato letto.
+            for _chiave in _PROVENIENZA_IMPORT:
+                if _chiave in _prior_report:
+                    validation_payload[_chiave] = _prior_report[_chiave]
         if isinstance(_prior_report, dict) and "residual_finalization" in _prior_report:
             # Historical import allocations remain auditable after correction.
             # Current hierarchy validation, not an old residual conflict, gates

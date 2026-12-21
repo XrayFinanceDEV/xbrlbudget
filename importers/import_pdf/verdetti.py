@@ -3,6 +3,7 @@
 Spostato da importers/pdf_importer.py senza cambiare il codice; quel modulo resta
 la facciata da cui importare (vedi il suo docstring)."""
 
+import json
 import logging
 import re
 from decimal import Decimal
@@ -565,20 +566,48 @@ def _resolve_validation_status(warning_free: bool, forecastable: bool) -> str:
     return "verified" if forecastable else "review_required"
 
 def _should_import_prior(
-    fresh_balances: bool, is_empty: bool, *, has_existing: bool
+    fresh_balances: bool, is_empty: bool, *, has_existing: bool, existing_replaceable: bool = False
 ) -> bool:
     """Se salvare l'anno di raffronto appena estratto.
 
     Un anno vuoto non si importa mai: non c'e' nulla da rettificare. Un anno
-    sbilanciato si importa SOLO se non ne esiste gia' uno: meglio uno storico
+    sbilanciato si importa se non ne esiste gia' uno: meglio uno storico
     da correggere che nessuno storico (senza anno di raffronto il wizard
     infrannuale non parte), ma mai al prezzo di degradare un record buono.
+    Sostituisce invece un record che a sua volta non quadra e che l'utente non ha
+    toccato (``existing_replaceable``, vedi ``_prior_esistente_sostituibile``): fra
+    due letture da rivedere vince la piu' recente, che porta con se' le correzioni
+    dell'estrattore (SUP-18: ricaricare il PDF non rinfrescava mai il 2024).
     """
     if is_empty:
         return False
     if fresh_balances:
         return True
-    return not has_existing
+    return not has_existing or existing_replaceable
+
+# Stati con cui un import salva un anno da rivedere (`_resolve_validation_status`, e l'XBRL e il CSV per
+# `review_required`). "verified", "legacy", "draft" (creato a mano) e i promossi non si toccano.
+_STATI_DA_RIVEDERE = ("unbalanced", "review_required")
+
+def _prior_esistente_sostituibile(validation_status: Optional[str], rettifiche_log: Optional[str]) -> bool:
+    """True se l'anno precedente gia' salvato puo' cedere il posto a una nuova lettura che non quadra.
+
+    Solo un anno che non quadra nemmeno lui e su cui l'utente non ha registrato rettifiche: le
+    conferme (``entry_type == "confirm"``) non sono lavoro dell'utente, ogni altra voce si' (anche la
+    quadratura iniziale, che sposta importi). Un giornale illeggibile vale come rettifiche presenti:
+    nel dubbio non si cancella il lavoro di nessuno.
+    """
+    if validation_status not in _STATI_DA_RIVEDERE:
+        return False
+    if not rettifiche_log:
+        return True
+    try:
+        voci = json.loads(rettifiche_log)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(voci, list):
+        return False
+    return all(isinstance(v, dict) and v.get("entry_type") == "confirm" for v in voci)
 
 def _avviso_comparato_non_letto(
     prior_fiscal_year: Optional[int],

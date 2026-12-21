@@ -59,8 +59,10 @@ riempiva di pratiche gemelle sullo stesso `FinancialYear`. Con anno o periodo di
 scenario nuovo e `budgetScenarioId` torna `null`: un budget costruito su un altro anno non è più di
 questa pratica. A ogni import `rettificheConfirmed` torna `false`, perché l'anno nuovo non ha
 conferme; l'effetto sulle schede lo riallinea poi dal server (un anno precedente non sostituito
-tiene la sua conferma). L'anno precedente letto dalla seconda colonna sostituisce quello salvato solo
-se la nuova lettura passa il controllo (`_should_import_prior`).
+tiene la sua conferma). L'anno precedente letto dalla seconda colonna sostituisce quello salvato
+se la nuova lettura passa il controllo, oppure se quello salvato non quadrava nemmeno lui e non ha
+rettifiche dell'utente (`_should_import_prior`, `_prior_esistente_sostituibile`; regola in
+`docs/import/REGOLE-IMPORT-06-PERSISTENZA.md`).
 
 Tre proprietà da non perdere di vista:
 

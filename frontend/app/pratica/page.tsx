@@ -1648,7 +1648,8 @@ export default function InfraannualePage() {
                       </p>
                       <p>
                         L&apos;anno precedente letto dalla seconda colonna sostituisce quello già
-                        salvato solo se la nuova lettura quadra; altrimenti resta quello di prima.
+                        salvato se la nuova lettura quadra, oppure se quello di prima non quadrava e
+                        non aveva rettifiche; altrimenti resta quello di prima.
                       </p>
                     </AlertDescription>
                   </Alert>

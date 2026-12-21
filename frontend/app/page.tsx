@@ -8,6 +8,7 @@ import {
   createCompany,
   updateCompany,
   deleteCompany,
+  deleteBudgetScenario,
   getCompanyYears,
   getExistingBalances,
   createBudgetScenario,
@@ -134,7 +135,7 @@ export default function Home() {
     setSelectedCompanyId,
     refreshCompanies,
   } = useApp();
-  const { startPratica } = usePratica();
+  const { pratica, startPratica, exitPratica } = usePratica();
 
   // Tendina: una sola azienda aperta per volta.
   const [openCompanyId, setOpenCompanyId] = useState<number | null>(null);
@@ -167,6 +168,11 @@ export default function Home() {
   const [editTaxId, setEditTaxId] = useState("");
   const [editSector, setEditSector] = useState(1);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  // La pratica da eliminare: la riga che l'utente ha scelto, con la sua azienda.
+  const [praticaDaEliminare, setPraticaDaEliminare] = useState<{
+    companyId: number;
+    scenario: ScenarioSummary;
+  } | null>(null);
 
   // Landing on the home page always exits startup mode.
   useEffect(() => {
@@ -256,6 +262,28 @@ export default function Home() {
       toast.error(getErrorMessage(err, "Errore durante l'aggiornamento"));
     } finally {
       setSaving(false);
+    }
+  };
+
+  /**
+   * Elimina UNA pratica, cioè il suo scenario: ipotesi e proiezioni se ne vanno in cascata, i bilanci
+   * importati dell'azienda restano (stanno sotto Company, non sotto lo scenario) e servono alle altre
+   * pratiche. Se è la pratica aperta, se ne esce: altrimenti il percorso riprenderebbe uno scenario
+   * che il server non ha più.
+   */
+  const handleDeletePratica = async (companyId: number, scenarioId: number) => {
+    try {
+      await deleteBudgetScenario(companyId, scenarioId);
+      if (
+        pratica?.companyId === companyId &&
+        (pratica.infrannualeScenarioId === scenarioId || pratica.budgetScenarioId === scenarioId)
+      ) {
+        exitPratica();
+      }
+      toast.success("Pratica eliminata");
+      await refreshCompanies();
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Errore durante l'eliminazione della pratica"));
     }
   };
 
@@ -582,6 +610,16 @@ export default function Home() {
                         <Button size="sm" variant="outline" onClick={() => riprendi(company.id, s)}>
                           Riprendi <ArrowRight className="h-4 w-4" />
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label={`Elimina la pratica ${s.name}`}
+                          title="Elimina pratica"
+                          onClick={() => setPraticaDaEliminare({ companyId: company.id, scenario: s })}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
                       </div>
                     ))}
                     {chooserCompanyId === company.id ? (
@@ -679,6 +717,35 @@ export default function Home() {
         (`cascade="all, delete-orphan"` su ogni relazione sotto Company), e
         deve nominare per esteso ciò che porta via.
       */}
+      <AlertDialog
+        open={praticaDaEliminare !== null}
+        onOpenChange={(open) => !open && setPraticaDaEliminare(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Elimina pratica</AlertDialogTitle>
+            <AlertDialogDescription>
+              Eliminare la pratica &quot;{praticaDaEliminare?.scenario.name}&quot; con le sue ipotesi e
+              proiezioni? I bilanci importati dell&apos;azienda restano e servono alle altre pratiche.
+              Questa azione non può essere annullata.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annulla</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (praticaDaEliminare) {
+                  void handleDeletePratica(praticaDaEliminare.companyId, praticaDaEliminare.scenario.id);
+                }
+                setPraticaDaEliminare(null);
+              }}
+              className="bg-destructive-fill text-destructive-foreground hover:bg-destructive-fill/90">
+              Elimina
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={daEliminare !== null} onOpenChange={(open) => !open && setDeletingId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

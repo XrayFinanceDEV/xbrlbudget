@@ -30,3 +30,36 @@ def test_gli_oneri_finanziari_stampati_col_meno_restano_un_costo():
     presentazione (budget_289: -7.821): non e' una riduzione."""
     _, ce, _ = da_coppie(_COSTI_POSITIVI + [("CE.C.17", "-21093")])
     assert ce["ce15_oneri_finanziari"] == Decimal("21093")
+
+
+# --- Imposte negative (SUP-18, #68, 2026-12-21) -----------------------------------------------
+# Cifre inventate. Ricavi 1.000, costi 1.100: risultato prima delle imposte -100. Con imposte
+# anticipate per 30 il «20) Imposte» e' un provento (-30) e il «21) Utile (Perdita)» stampato e' -70;
+# col valore assoluto il CE dava -130.
+_PERDITA_PRIMA_IMPOSTE = [("CE.A.1", "1000"), ("CE.B.6", "600"), ("CE.B.7", "500")]
+
+
+def test_imposte_negative_confermate_dal_risultato_stampato_restano_un_provento():
+    _, ce, diag = da_coppie(_PERDITA_PRIMA_IMPOSTE + [("CE.20", "-30"), ("CE.21", "-70")])
+    assert ce["ce20_imposte"] == Decimal("-30")
+    assert diag["imposte_segno_dal_risultato"] == ["-30.00", "30.00", "-70.00"]
+
+
+def test_imposte_col_meno_di_presentazione_restano_un_costo():
+    # Il risultato stampato (-130) dice che il meno era solo presentazione.
+    _, ce, diag = da_coppie(_PERDITA_PRIMA_IMPOSTE + [("CE.20", "-30"), ("CE.21", "-130")])
+    assert ce["ce20_imposte"] == Decimal("30")
+    assert diag["imposte_segno_dal_risultato"] is None
+
+
+def test_senza_risultato_stampato_le_imposte_restano_a_valore_assoluto():
+    # Un controllo che manca e' «non lo so»: resta la regola di sempre.
+    _, ce, diag = da_coppie(_PERDITA_PRIMA_IMPOSTE + [("CE.20", "-30")])
+    assert ce["ce20_imposte"] == Decimal("30")
+    assert diag["imposte_segno_dal_risultato"] is None
+
+
+def test_imposte_positive_non_si_toccano():
+    _, ce, diag = da_coppie(_PERDITA_PRIMA_IMPOSTE + [("CE.20", "30"), ("CE.21", "-130")])
+    assert ce["ce20_imposte"] == Decimal("30")
+    assert diag["imposte_segno_dal_risultato"] is None

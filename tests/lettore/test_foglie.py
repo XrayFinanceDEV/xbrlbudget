@@ -593,6 +593,60 @@ def test_voci_sorelle_di_pari_importo_restano_due_foglie(tmp_path):
     assert {"B) Immobilizzazioni", "C) Attivo circolante"} <= nomi
 
 
+def test_verso_dal_totale_attraverso_una_catena_di_un_solo_membro(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): i ricavi stampati dopo i costi sotto il titolo «RICAVI», che li somma,
+    # e poi «TOTALE RICAVI» con lo stesso importo. La catena «TOTALE RICAVI» -> «RICAVI» ha un solo membro (resta
+    # un'ipotesi per le somme), ma per il verso vale come il padre: senza, i ricavi restavano senza verso.
+    voci = [(50, 100, "CONTO ECONOMICO")] + _righe(140, [
+        ("Materie prime", "1.100,00"), ("Servizi vari", "2.300,00"),
+        ("TOTALE COSTI", "3.400,00"),
+        ("RICAVI", "9.500,00"), ("Vendite prodotti", "9.000,00"), ("Fitti attivi", "500,00"),
+        ("TOTALE RICAVI", "9.500,00")])
+    doc = _doc(tmp_path, voci)
+    foglie = _per_etichetta(f for f in foglie_contabili(doc, 0) if f.sezione == "CE")
+    assert {foglie[e].verso_ce for e in ("Vendite prodotti", "Fitti attivi")} == {"ricavo"}
+    assert "RICAVI" not in foglie
+
+
+def test_quadro_di_riepilogo_in_calce_non_da_foglie(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): l'elenco a colonna unica chiude con un quadro «RISULTATO D'ESERCIZIO»
+    # che ripete i totali dei prospetti (ATTIVO, PASSIVO, UTILE STATO PATRIMONIALE, COSTI, RICAVI, UTILE CONTO
+    # ECONOMICO). Sono ripetizioni di totali stampati, mai conti: contate, non avevano sezione e il pareggio non si
+    # poteva verificare.
+    voci = [(50, 100, "STATO PATRIMONIALE")] + _righe(130, [
+        ("Cassa", "1.000,00"), ("Banca", "500,00"), ("TOTALE ATTIVO", "1.500,00"),
+        ("Capitale sociale", "1.000,00"), ("Debiti v/fornitori", "200,00"), ("TOTALE PASSIVO", "1.200,00"),
+        ("UTILE STATO PATRIMONIALE", "300,00")]) + [(50, 250, "CONTO ECONOMICO")] + _righe(270, [
+        ("Servizi vari", "700,00"), ("TOTALE COSTI", "700,00"), ("UTILE CONTO ECONOMICO", "300,00"),
+        ("Vendite prodotti", "1.000,00"), ("TOTALE RICAVI", "1.000,00")]) + [(50, 360, "RISULTATO D'ESERCIZIO")] \
+        + _righe(380, [("ATTIVO", "1.500,00"), ("PASSIVO", "1.200,00"), ("UTILE STATO PATRIMONIALE", "300,00"),
+                       ("COSTI", "700,00"), ("RICAVI", "1.000,00"), ("UTILE CONTO ECONOMICO", "300,00")])
+    doc = _doc(tmp_path, voci)
+    etichette = [f.etichetta for f in foglie_contabili(doc, 0)]
+    assert {"PASSIVO", "ATTIVO"}.isdisjoint(etichette)
+    assert {"Cassa", "Banca", "Capitale sociale", "Debiti v/fornitori", "Servizi vari"} <= set(etichette)
+
+
+def test_titolo_di_lato_ristampato_col_totale_non_e_una_foglia(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): «ATTIVO 1.500,00» in testa alla pagina col totale dell'attivo che il
+    # documento stampa anche in fondo: e' una ripetizione, contata triplicava l'attivo.
+    pagina1 = [(50, 100, "STATO PATRIMONIALE"), (50, 116, "ATTIVO"), (400, 116, "1.500,00")] + _righe(140, [
+        ("Impianti", "700,00"), ("Fondo ammortamento impianti", "-200,00"), ("Clienti", "400,00")])
+    pagina2 = [(50, 116, "ATTIVO"), (400, 116, "1.500,00")] + _righe(140, [
+        ("Cassa", "100,00"), ("Banca", "500,00"), ("TOTALE ATTIVO", "1.500,00")])
+    doc = _doc(tmp_path, None, pagine=[pagina1, pagina2])
+    etichette = [f.etichetta for f in foglie_contabili(doc, 0)]
+    assert "ATTIVO" not in etichette
+    assert {"Impianti", "Clienti", "Cassa", "Banca"} <= set(etichette)
+
+
+def test_risultato_col_nome_del_prospetto_e_la_riga_del_risultato():
+    from importers.lettore.foglie import e_riga_del_risultato
+    assert e_riga_del_risultato("UTILE STATO PATRIMONIALE")
+    assert e_riga_del_risultato("Perdita conto economico")
+    assert not e_riga_del_risultato("Utile su cambi")
+
+
 def _due_titoli(passivo):
     return _righe(140, [("STATO PATRIMONIALE ATTIVO", "1.500,00"), ("Banca", "1.000,00"), ("Cassa", "500,00"),
                         ("STATO PATRIMONIALE PASSIVO", passivo), ("Capitale", "1.000,00"), ("Fornitori", "500,00")])

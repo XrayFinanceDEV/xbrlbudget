@@ -28,7 +28,10 @@ _RUOLI_VALORE = ("esercizio", "saldo")
 
 # Un'etichetta fatta delle sole parole del risultato («Utile», «Perdita», «Utile (perdita)», «Risultato netto») e' il
 # risultato anche senza «esercizio»: fra i costi a pareggio di un conto economico contrapposto non e' un costo
-_RISULTATO_NUDO = re.compile(r"^\W*(?:utile|perdita|risultato)(?:\W+(?:utile|perdita|netto|netta|del|di|periodo))*\W*$")
+# «Utile stato patrimoniale» / «Utile conto economico»: il risultato che un elenco a sezioni stampa in calce a ciascun
+# prospetto (giro di dicembre 2026), non un conto del netto ne' un ricavo
+_RISULTATO_NUDO = re.compile(r"^\W*(?:utile|perdita|risultato)(?:\W+(?:utile|perdita|netto|netta|del|di|periodo"
+                             r"|stato\W+patrimoniale|conto\W+economico))*\W*$")
 
 
 def e_riga_del_risultato(etichetta: str) -> bool:
@@ -695,9 +698,20 @@ def _verso_dal_totale(r: Riga, per_id: dict[str, Riga]) -> str | None:
         padre = per_id[corrente.padre]
         m = _TOTALE_DEL_VERSO.search(_norm(padre.etichetta))
         if m:
-            return ("costo" if m.group(1) == "costi" else "ricavo") if corrente.padre_verificato else None
+            return ("costo" if m.group(1) == "costi" else "ricavo") \
+                if corrente.padre_verificato or _eco_del_padre(corrente, padre) else None
         corrente = padre
     return None
+
+
+def _eco_del_padre(r: Riga, padre: Riga) -> bool:
+    """La riga e' l'unico membro del padre, con lo stesso importo, ed e' a sua volta un totale («RICAVI» sotto
+    «TOTALE RICAVI»): la catena di un solo membro resta un'ipotesi per le somme (R14), ma per il percorso di legge e
+    per il verso vale come il padre (la stessa regola di `_Percorsi._eco`). Senza, i ricavi di un elenco a colonna
+    unica che stampa «RICAVI» e poi «TOTALE RICAVI» restavano senza verso (giro di dicembre 2026)."""
+    if not r.totale or not any(g == (r.id,) for g in padre.figli.values()):
+        return False
+    return bool({c.valore for c in padre.celle.values()} & {c.valore for c in r.celle.values() if c.valore})
 
 
 # Una voce di legge stampata sulla riga della sua lettera madre («C) Proventi e oneri finanziari - 17) Interessi»,
@@ -996,6 +1010,56 @@ def _di_cui_che_ripartiscono(doc: Documento, r: Riga, col: int, per_id: dict[str
     return len(gruppo) >= 2 and all(f in per_id and _DI_CUI.search(_norm(per_id[f].etichetta)) for f in gruppo)
 
 
+# Le parole di una riga di riepilogo: le sezioni, i loro totali e il risultato («ATTIVO», «PASSIVO», «COSTI», «RICAVI»,
+# «UTILE STATO PATRIMONIALE», «SBILANCIO», «TOTALE A PAREGGIO»). Un conto ha sempre una parola che ne dice la natura
+_PAROLE_DI_RIEPILOGO = {"attivo", "attivita", "passivo", "passivita", "costi", "ricavi", "utile", "utili", "perdita",
+                        "perdite", "risultato", "sbilancio", "totale", "totali", "generale", "stato", "patrimoniale",
+                        "conto", "economico", "esercizio", "periodo", "pareggio", "a", "e", "d", "del", "dell", "di"}
+# il nome di sezione che la riga deve portare, per la sezione in cui sta: nello SP «Costi» e' il costo storico di
+# un'immobilizzazione (con i suoi fondi sotto), non un riepilogo; fuori dai prospetti (il quadro in calce) ogni nome
+_NOMI_DI_RIEPILOGO = {"SP": {"attivo", "attivita", "passivo", "passivita", "sbilancio"},
+                      "CE": {"costi", "ricavi", "sbilancio"}}
+_NOMI_DI_RIEPILOGO[""] = _NOMI_DI_RIEPILOGO["SP"] | _NOMI_DI_RIEPILOGO["CE"] | {"utile", "perdita", "risultato"}
+
+
+def _solo_riepilogo(r: Riga) -> bool:
+    parole = re.findall(r"[a-z]+", _nome(r))
+    nomi = _NOMI_DI_RIEPILOGO.get(r.sezione, _NOMI_DI_RIEPILOGO[""])
+    return (not r.codice and bool(parole) and all(w in _PAROLE_DI_RIEPILOGO for w in parole)
+            and any(w in nomi for w in parole))
+
+
+def _riepiloghi_ripetuti(doc: Documento, righe: list[Riga], colonna: int) -> set[str]:
+    """Le righe di riepilogo che ripetono un totale stampato altrove, mai conti: «ATTIVO 5.000,00» in testa a ogni
+    pagina col totale dell'attivo, il quadro «RISULTATO D'ESERCIZIO» in calce (ATTIVO / PASSIVO / UTILE STATO
+    PATRIMONIALE / COSTI / RICAVI / UTILE CONTO ECONOMICO / SBILANCIO) che ripete i totali dei prospetti (giro di
+    dicembre 2026: contate come foglie senza sezione, o sommate all'attivo, impedivano ogni pareggio). Una riga fatta
+    delle sole parole di riepilogo (senza codice conto) e' una ripetizione se il suo importo sulla colonna e' stampato
+    da un totale del documento, o da una riga con la stessa etichetta stampata prima. Il risultato d'esercizio resta
+    una foglia (lo tratta chi compone) salvo che, fuori da SP e CE, ripeta una riga identica stampata prima."""
+    def valore(r: Riga):
+        col = _colonna_della_riga(doc, colonna, r)
+        c = _cella(doc, r, col) if col is not None else None
+        return c.valore if c is not None and c.valore else None
+
+    totali = {v for r in righe if (r.totale or DICE_TOTALE.search(_nome(r))) and (v := valore(r)) is not None}
+    viste: set[tuple[str, object]] = set()
+    out: set[str] = set()
+    for r in righe:
+        v = valore(r)
+        if v is None or not _solo_riepilogo(r):
+            continue
+        chiave = (" ".join(re.findall(r"[a-z]+", _nome(r))), v)
+        if e_riga_del_risultato(r.etichetta):
+            ripetuta = r.sezione not in ("SP", "CE") and chiave in viste
+        else:
+            ripetuta = chiave in viste or (v in totali and not r.totale)
+        if ripetuta:
+            out.add(r.id)
+        viste.add(chiave)
+    return out
+
+
 def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
     dal_saldo = 0
     righe = doc.righe_del_prospetto()
@@ -1005,11 +1069,14 @@ def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
     perc = _Percorsi(righe, pos)
     out: list[Foglia] = []
     prima_sul_lato: dict[str, Riga] = {}
+    ripetuti = _riepiloghi_ripetuti(doc, righe, colonna)
     for r in righe:
         precedente, prima_sul_lato[r.lato] = prima_sul_lato.get(r.lato), r
         col = _colonna_della_riga(doc, colonna, r)
         if _CONTI_D_ORDINE.search(_norm(" ".join((r.etichetta,) + tuple(r.percorso)))):
             continue        # conti d'ordine («Sistema improprio …»): non sono conti dello stato patrimoniale (Fase 5)
+        if r.id in ripetuti:
+            continue        # la ripetizione di un totale stampato altrove (`_riepiloghi_ripetuti`), mai un conto
         if r.intestazione or col is None or _cella(doc, r, col) is None or _chiude_su(doc, r, col, per_id, ordine) \
                 or (_e_controllo(r) and not _totale_senza_conti(r, precedente)
                     and not _di_cui_che_ripartiscono(doc, r, col, per_id)):

@@ -97,3 +97,20 @@ def test_totali_con_l_importo_prima_della_didascalia(tmp_path):
     assert bs["sp13"] == D("100000.00")
     assert bs["sp12g_utili_perdite_portati"] == D("150000.00")
     assert bs["_plug_residual"] == D("0.00")
+
+
+def test_il_risultato_precedente_non_lascia_la_famiglia_delle_riserve_a_dettaglio_parziale():
+    # Giro di dicembre 2026 (cifre inventate): le riserve lette dal best-effort stanno sul solo aggregato; il
+    # risultato dell'anno prima va in sp12g. Con l'aggregato che finisce sotto zero la chiusura dei residui non
+    # alloca il resto (famiglia negativa a dettaglio parziale): gerarchia incoerente su un foglio che quadra. Le
+    # riserve non dettagliate vanno prima nel secchio convenzionale, come farebbe la chiusura dei residui.
+    from importers.situazione_contabile.best_effort_estrazione import _prenota_risultato_precedente
+
+    bs = {"sp12": D("700.00")}
+    _prenota_risultato_precedente(bs, D("-1000.00"))
+    assert bs["sp12"] == D("-300.00")
+    assert bs["sp12e_altre_riserve"] == D("700.00") and bs["sp12g_utili_perdite_portati"] == D("-1000.00")
+    # senza riserve sospese non cambia nulla: solo l'aggregato e sp12g
+    bs = {}
+    _prenota_risultato_precedente(bs, D("150.00"))
+    assert bs == {"sp12": D("150.00"), "sp12g_utili_perdite_portati": D("150.00")}

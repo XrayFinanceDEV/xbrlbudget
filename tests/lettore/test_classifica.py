@@ -377,7 +377,7 @@ def test_rettifica_dell_altro_lato_solo_per_un_conto_che_lo_dice():
     # offre le rettifiche solo a un conto che si dice fondo/ammortamento/svalutazione (o perdite, azioni proprie)
     finto = Finto("X")
     c.classifica_macro([F("a", "Banca Alfa S.p.A.", lato="R"), F("b", "F/AMM.COSTI IMPIANTO", lato="R"),
-                        F("c", "Crediti verso clienti", lato="R"), F("d", "Perdite esercizi precedenti", lato="L"),
+                        F("c", "Crediti verso clienti", lato="R"), F("d", "Perdite portate a nuovo", lato="L"),
                         F("e", "Prelevamenti soci", lato="L"), F("f", "-F.Amm.ord.Consul Alfa", lato="R")],
                        chiama_json=finto)
     p = finto.chiamate[0][1]["properties"]
@@ -545,3 +545,23 @@ def test_scadenza_con_l_esercizio_troncato_in_coda():
     assert c.scadenza_stampata("MUTUO IPOT.123 ES.ENTRO ES") == "E"
     assert c.scadenza_stampata("FORNITORI ESTERI ES") is None
     assert c.scadenza_stampata("OLTRE ESPOSIZIONE") is None
+
+
+def test_risultato_di_un_esercizio_precedente_e_netto_senza_modello():
+    # Giro di dicembre 2026: «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata fra le attivita' (una perdita non ancora
+    # destinata) non aveva nell'enum il netto in diminuzione e restava senza classe. Il nome la decide: utili
+    # (perdite) portati a nuovo, dal lato della colonna.
+    finto = Finto("X")
+    out = c.classifica_macro([F("a", "DIFFERENZA DA ESERCIZIO PRECEDENTE", lato="L"),
+                              F("p", "Utili esercizi precedenti", lato="R"),
+                              F("i", "Imposte esercizio precedente", lato="R"),
+                              F("k", "Sopravvenienze esercizi precedenti", lato="R", sezione="CE", verso="ricavo")],
+                             chiama_json=finto)
+    assert (out["a"].macro, out["a"].dettaglio, out["a"].rettifica, out["a"].fonte) == \
+        ("sp12", "sp12g", "SPP.A.VIII", "regola")
+    assert (out["p"].macro, out["p"].dettaglio, out["p"].rettifica) == ("sp12", "sp12g", None)
+    chiesti = set(finto.chiamate[0][1]["properties"])
+    assert chiesti == {"i", "k"}
+    # un voto sui blocchi che non tornano non la tocca
+    rivotate = c.rivota([F("a", "DIFFERENZA DA ESERCIZIO PRECEDENTE", lato="L")], out, chiama_json=Finto("sp06"))
+    assert rivotate["a"].fonte == "regola"

@@ -26,8 +26,13 @@ from typing import Optional
 
 # Un conto di movimento del magazzino: rimanenze/esistenze iniziali o finali, o la
 # variazione. "RIM." e "RIMAN." solo davanti a INIZ/FIN: da soli sono anche rimborsi.
+# Le grafie abbreviate del collaudo di dicembre 2026 ("MATERIE PRIME C/ESIST.INIZIALI",
+# "PROD. IN CORSO C/R.F.", "MERCI C/RIM.ZE INIZIALI"): non riconosciute, le iniziali
+# finivano dove le metteva il modello (fra gli acquisti) e le finali restavano in B.11.
+# "R.F."/"R.I." solo dopo "C/": da sole sono anche le iniziali di un nome.
 _CONTO_RE = re.compile(
-    r"RIMANENZ|ESISTENZ|\bRIM(?:AN)?\.\s*(?:INIZ|FIN)|\bVAR\.?\s*RIM")
+    r"RIMANENZ|ESISTENZ|\bRIM(?:AN)?\.\s*(?:INIZ|FIN)|\bVAR(?:IAZ)?\.?\s*RIM"
+    r"|\bESIST\.?\s*(?:INIZ|FIN|IN\b)|\bRIM\.ZE\b|\bC/\s*R\.\s?[IF]\.")
 
 _PRODOTTI_RE = re.compile(
     r"PRODOTT|\bPROD\.|SEMILAV|\bSEMIL\.|\bIN\s*CORSO|\bFINIT|\bLAV(?:ORI|\.)|ORDINAZ|COMMESS")

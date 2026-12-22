@@ -538,6 +538,33 @@ def scadenza_dei_crediti(foglie: list[Foglia], classi: dict[str, Classe]) -> tup
     return nuove, scelte
 
 
+_MASTRO_SERVIZI = re.compile(r"\bSERVIZ|\bSERV\.")
+_MASTRO_FINANZIARIO = re.compile(r"\bONERI\s+(?:\w+\s+){0,2}FINANZ|\bINTERESS|\bINT\.?\s*PASS|\bGESTIONE\s+FINANZ")
+_NOME_INTERESSI = re.compile(r"\bINTERESS|\bINT\.?\s*PASS")
+
+
+def spese_bancarie_nei_servizi(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
+    """Un costo che il documento stampa sotto un mastro di servizi e che il modello ha messo fra gli oneri finanziari
+    torna nei servizi (ce06): regola D9 del proprietario, confermata il 2026-12-22 («se il commercialista ha gia'
+    separato le spese bancarie nei servizi e' corretto»). Nelle sole istruzioni il modello la seguiva a meta': stesso
+    mastro, un file si' e uno no. Decide il mastro stampato, non un elenco di nomi; restano oneri finanziari gli
+    interessi, e i conti che un altro titolo sopra di loro dice finanziari. Solo le classi del modello. Copie, scelte
+    dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    for f in foglie:
+        k = classi.get(f.id)
+        if k is None or k.fonte == "legale" or k.macro != "ce15" or f.verso_ce == "ricavo":
+            continue
+        titoli = [t.upper() for t in f.contesto]
+        if (_NOME_INTERESSI.search(f.etichetta.upper()) or not any(_MASTRO_SERVIZI.search(t) for t in titoli)
+                or any(_MASTRO_FINANZIARIO.search(t) for t in titoli)):
+            continue
+        nuove[f.id] = replace(k, macro="ce06", dettaglio=None)
+        scelte.append(f"spesa bancaria nei servizi (mastro stampato): {f.id}")
+    return nuove, scelte
+
+
 def imposte_anticipate_oltre(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
     """Imposte anticipate senza scadenza stampata -> oltre 12 mesi (sp07f), regola D14 del proprietario
     (2026-10-28): per un credito la prudenza e' l'opposto dei debiti, e il percorso di legge «5-ter» non dice la

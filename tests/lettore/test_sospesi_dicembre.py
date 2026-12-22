@@ -198,3 +198,33 @@ def test_riserve_utili_e_fondi_veri_non_sono_sospetti():
 def test_le_regole_su_sbf_e_acconti_sono_nelle_istruzioni():
     assert "SBF" in {k for k, _ in REGOLE_MACRO}
     assert {"SBF", "ACCONTI"} <= {k for k, _ in REGOLE_DETTAGLIO}
+
+
+# --------------------------------------------------------------------------------------
+# Regola D9: le spese bancarie stampate fra i servizi restano nei servizi
+# --------------------------------------------------------------------------------------
+
+def _costo(id, nome, *mastri, verso="costo"):
+    return Foglia(id, nome, "", "L", "CE", D("10.00"), None, (), verso_ce=verso, mastri=mastri)
+
+
+def test_le_spese_bancarie_sotto_un_mastro_di_servizi_restano_nei_servizi():
+    from importers.lettore.classifica import spese_bancarie_nei_servizi
+    foglie = [_costo("banca", "Spese bancarie", "TOTALE COSTI", "COSTI PER SERVIZI", "Altri servizi amministrativi"),
+              _costo("incasso", "Commissioni di incasso", "COSTI PER SERVIZI"),
+              _costo("finanziari", "Commissioni bancarie", "TOTALE COSTI", "ONERI FINANZIARI", "SERVIZI BANCARI"),
+              _costo("interessi", "Interessi passivi di conto", "COSTI PER SERVIZI"),
+              _costo("generali", "Oneri bancari", "TOTALE COSTI", "COSTI DI AMMINISTRAZIONE"),
+              _costo("ricavo", "Interessi attivi", "PRESTAZIONI DI SERVIZI", verso="ricavo"),
+              _costo("altro", "Consulenze", "COSTI PER SERVIZI")]
+    classi = {f.id: Classe("ce15", None, "modello") for f in foglie} | {"altro": Classe("ce06", None, "modello")}
+    out, scelte = spese_bancarie_nei_servizi(foglie, classi)
+    assert {k for k, c in out.items() if c.macro == "ce06"} == {"banca", "incasso", "altro"} and len(scelte) == 2
+    assert classi["banca"].macro == "ce15"       # copie, mai gli oggetti del modello
+
+
+def test_il_percorso_di_legge_stampato_vince_sul_mastro_di_servizi():
+    from importers.lettore.classifica import spese_bancarie_nei_servizi
+    f = _costo("a", "Oneri bancari", "COSTI PER SERVIZI")
+    out, scelte = spese_bancarie_nei_servizi([f], {"a": Classe("ce15", None, "legale")})
+    assert out["a"].macro == "ce15" and not scelte

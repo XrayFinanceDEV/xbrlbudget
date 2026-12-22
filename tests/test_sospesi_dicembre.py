@@ -317,3 +317,34 @@ def test_il_contributo_in_conto_interessi_segue_il_totale_della_voce():
              _r("Totale interessi e altri oneri finanziari", -70), _r("Totale proventi e oneri finanziari", -70)]
     out = [v for _, v in _coppie(G._segni_come_contributo(righe))]
     assert out == [[], [], [], ["100"], ["-30"], ["70"], ["-70"]]
+
+
+# --------------------------------------------------------------------------------------
+# Lettura a conti del modello: un debito e' a lungo solo se il documento lo stampa
+# --------------------------------------------------------------------------------------
+
+def _debito(id, testo, percorso, mastro=None):
+    from importers.import_snello.righe import Riga
+    return Riga(id, 1, "R", testo, D("100.00"), sezione="bs", mastro=mastro, percorso=percorso)
+
+
+def test_un_debito_a_lungo_senza_prova_stampata_torna_a_breve():
+    from importers.import_snello.conti import debiti_a_breve_senza_prova
+    righe = [_debito("m", "440 Debiti tributari entro es.succ.", None),
+             _debito("a", "390 Fornitori entro es.succ.", "SPP.D.7.O"),
+             _debito("b", "44010 Erario c/IVA", "SPP.D.12.O", mastro="440 Debiti tributari entro es.succ."),
+             _debito("c", "500 Debiti diversi", "SPP.D.14.O"),
+             _debito("d", "510 Riserva", "SPP.A.VI")]
+    toccate = debiti_a_breve_senza_prova(righe[1:], righe)
+    assert [r.percorso for r in righe[1:]] == ["SPP.D.7.E", "SPP.D.12.E", "SPP.D.14.E", "SPP.A.VI"]
+    assert [t[2] for t in toccate] == ["entro stampato", "entro stampato", "nessuna scadenza stampata"]
+
+
+def test_un_debito_a_lungo_stampato_resta_a_lungo():
+    from importers.import_snello.conti import debiti_a_breve_senza_prova
+    righe = [_debito("t", "DEBITI OLTRE 12 MESI", None), _debito("a", "Mutuo", "SPP.D.4.O", mastro="DEBITI OLTRE 12 MESI"),
+             _debito("b", "Banca oltre es.succ.", "SPP.D.4.O"), _debito("c", "Altri debiti", "SPP.D.14.O"),
+             _debito("d", "Fornitori entro es.succ.", "SPP.D.7.O")]
+    debiti_a_breve_senza_prova(righe[1:], righe)
+    # «Altri debiti»: il documento stampa «oltre» altrove e il conto non dice nulla, quindi la scelta del modello resta
+    assert [r.percorso for r in righe[1:]] == ["SPP.D.4.O", "SPP.D.4.O", "SPP.D.14.O", "SPP.D.7.E"]

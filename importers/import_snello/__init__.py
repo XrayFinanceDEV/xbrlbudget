@@ -586,7 +586,7 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
         if modo == "conti":
             from importers.import_snello.righe import foglie, righe_da_pdf
             from importers.import_snello.lettura import percorsi_dei_conti
-            from importers.import_snello.conti import da_foglie
+            from importers.import_snello.conti import da_foglie, debiti_a_breve_senza_prova
 
             leggi_conti_fn = leggi_conti or percorsi_dei_conti
             ruoli = struttura.colonne_sp or struttura.colonne_ce
@@ -621,7 +621,9 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
             letture = leggi_conti_fn(righe, fo)
 
             fase = "conti"
+            _a_breve = debiti_a_breve_senza_prova(fo, righe)
             bs, ce, diag = da_foglie(fo)
+            diag["debiti_a_breve"] = _a_breve
             if _sezioni_contrapposte:
                 _grezzo = diag.get("grezzo_sp") or {}
                 _grezzo_sp = {"attivo": _grezzo.get("L", Decimal(0)),

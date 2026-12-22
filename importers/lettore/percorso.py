@@ -22,7 +22,7 @@ from importers.import_snello import percorsi
 from importers.lettore.celle import leggi_celle
 from importers.lettore.diagnosi import TOLLERANZA_ARROTONDAMENTO
 from importers.lettore.classifica import (classifica_dettagli, classifica_macro, imposte_anticipate_oltre, rivota,
-                                          scadenza_dei_crediti, scadenza_dei_debiti)
+                                          scadenza_dei_crediti, scadenza_dei_debiti, spese_bancarie_nei_servizi)
 from importers.lettore.componi import (Composizione, componi, e_risultato, importo_sp, lato_sp,
                                        righe_di_questo_risultato, risultato_con_segno)
 from importers.lettore.foglie import ancore, colonne_utili, foglie_contabili, senza_colonna
@@ -246,6 +246,8 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
     classi, scadenze_crediti = scadenza_dei_crediti(tutte, classi)     # Fase 5, Task 6
     diag["scadenze"] += scadenze_crediti
     classi, diag["scadenze"] = _scadenze_contro_ancore(foglie_c, classi_del_modello, classi, anc_c, diag["scadenze"])
+    classi, nei_servizi = spese_bancarie_nei_servizi(tutte, classi)      # D9: decide il mastro stampato
+    diag["scadenze"] += nei_servizi
     prima = conto["n"]
     classi = {k: replace(c) for k, c in classi.items()}      # il dettaglio scrive in posto: mai sugli oggetti del modello
     classifica_dettagli(tutte, classi, chiama_json=chiama, cache=cache)

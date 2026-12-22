@@ -808,6 +808,9 @@ stampati. Decide quale dei due modi seguenti usare.
     chiedeva il suffisso solo per le voci senza numero arabo, e budget_597, 664, 289 e 297
     salvavano a breve debiti che il documento dichiarava oltre l'esercizio: il foglio quadrava,
     CCN e current ratio no.
+    Dal 2026-12-22 lo controlla anche il codice (`conti.debiti_a_breve_senza_prova`): un debito che il modello mette
+    oltre l'esercizio ci resta solo se lo dicono il conto o i suoi mastri; se dicono «entro», o se nessuna riga del
+    documento dice «oltre», va a breve e si dichiara in `diag["debiti_a_breve"]`.
   - **Coppie ripetute** (`conti.da_coppie`). Si scarta solo la coppia identica (stesso percorso,
     stesso importo: la stessa voce letta due volte). Lo stesso percorso con importi diversi sono
     voci distinte che la legenda non separa, come le sotto-lettere di B.III.2, e si sommano:
@@ -1912,6 +1915,10 @@ confronta le foglie documento per documento):
   2026-12-22 SBF: effetti e ricevute al salvo buon fine fra le attività sono crediti verso clienti, non liquidità, anche
   sotto un mastro «BANCHE S.B.F.»; e ACCONTI: gli anticipi ricevuti dai clienti, D.6, sono altri debiti e mai fornitori,
   tutti i conti dello stesso mastro allo stesso modo),
+  **la D9 ha anche il codice** (`classifica.spese_bancarie_nei_servizi`, 2026-12-22): un costo stampato sotto un mastro
+  di servizi che il modello ha messo negli oneri finanziari torna in `ce06`. Con la sola istruzione, sui PDF di dicembre
+  il modello la seguiva in un file sì e in uno no, a parità di mastro, e il MOL cambiava. Decide il mastro stampato,
+  non un elenco di nomi; restano `ce15` gli interessi e i conti sotto un titolo finanziario,
   una riga ciascuna, entrano nei prompt della macro-voce e dei dettagli; la frase sul saldo a lato invertito resta
   per un fornitore qualunque a saldo dare (altri crediti), mentre P6 vale per i conti che si dichiarano anticipo,
   acconto o caparra; un fondo svalutazione o rischi su crediti rettifica i crediti verso clienti, mai un fondo

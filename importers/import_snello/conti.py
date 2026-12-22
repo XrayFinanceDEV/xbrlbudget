@@ -176,6 +176,34 @@ def _campo_di_conto(percorso: str, testo: str = "") -> str | None:
     return codice
 
 
+def debiti_a_breve_senza_prova(foglie, righe) -> list:
+    """«Debito senza scadenza dichiarata -> a breve» anche nella lettura a conti del modello: un percorso «.O» fra i
+    debiti (SPP.D) resta oltre l'esercizio solo se il documento lo stampa. Decide la scadenza scritta sul conto, poi sui
+    mastri dal piu' vicino; senza, se nessuna riga del documento dice «oltre» il modello non ha potuto leggerla e il
+    debito va a breve. Se una riga lo dice ma non e' fra i mastri del conto, non si sa e la scelta resta. Prima
+    (58b083a0, dicembre 2026) lo stesso file dava i fornitori «entro es.succ.» una volta a breve e una volta a lungo:
+    sp16 e sp17 stanno entrambi nel passivo e nessun controllo lo vedeva. Corregge ``percorso`` in posto e ritorna le
+    foglie toccate ``[id, percorso, prova]``."""
+    from importers.lettore.classifica import scadenza_stampata   # import tardivo: niente cicli
+    mastro_di = {r.testo: r.mastro for r in righe if r.mastro and r.mastro != r.testo}
+    oltre_nel_documento = any(scadenza_stampata(r.testo) == "O" for r in righe)
+    toccate = []
+    for f in foglie:
+        p = f.percorso or ""
+        if not p.startswith("SPP.D") or not p.endswith(".O"):
+            continue
+        prova, titolo, visti = None, f.testo, set()
+        while titolo and titolo not in visti and prova is None:
+            visti.add(titolo)
+            prova = scadenza_stampata(titolo)
+            titolo = f.mastro if titolo == f.testo else mastro_di.get(titolo)
+        if prova == "O" or (prova is None and oltre_nel_documento):
+            continue
+        toccate.append([f.id, p, "entro stampato" if prova else "nessuna scadenza stampata"])
+        f.percorso = p[:-2] + ".E"
+    return toccate
+
+
 def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     """I codici brevi dei dettagli di un'immobilizzazione (sp02/sp03/sp04) negativi dopo il fondo."""
     pieno = NOMI.get(aggregato)

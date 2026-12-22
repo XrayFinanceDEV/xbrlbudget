@@ -26,6 +26,7 @@ from importers.pdf_mapper import IVCEEMapper
 from importers.import_pdf.verdetti import (
     PDFImportError, _TOL_QUADRATURA, _UNBALANCED_WARNING_PREFIX, _UNBALANCED_WARNING_SUFFIX,
     _avvisi_fondi_snello, _avvisi_tappo_snello, _avviso_comparato_non_letto, _avviso_risultato_anno_prima_conti,
+    avvisi_immobilizzazioni_negative,
     _avviso_risultato_in_apertura, _avviso_risultato_ricostruito, _classify_balance_failure,
     _declared_totals_contradiction, _it_amount, _resolve_validation_status, _rifiuta_lettura_non_riuscita,
     _prior_esistente_sostituibile, _rifiuta_passivo_non_letto, _should_import_prior, _single_year_read_prior_column,
@@ -1220,6 +1221,9 @@ def import_pdf_balance_sheet(
             prior_bs_data, prior_ce_data, _prior_residual_report = finalize_pdf_residuals(
                 prior_bs_data, prior_ce_data)
         sc_quadratura_warnings.extend(_residual_report['warnings'])
+        # Un'immobilizzazione negativa si salva com'e' stampata (decisioni del proprietario 2026-12-22): si dice
+        # sempre, per ogni lettore, con l'importo.
+        sc_quadratura_warnings.extend(avvisi_immobilizzazioni_negative(balance_sheet_data, prior_bs_data))
 
         # Uno sbilancio che vale esattamente un risultato stampato (utile del periodo
         # mancante, o utile dell'anno prima non destinato fra i conti del patrimonio

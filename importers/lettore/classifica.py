@@ -20,6 +20,7 @@ from decimal import Decimal
 from importers import llm_provider
 from importers.llm_provider import ContestoEccessivo, LLMProviderError, RispostaTroncata
 from importers.lettore import regole_proprietario, tavola
+from importers.lettore._ereditati import variazione_fondo_senza_famiglia
 from importers.lettore.foglie import Ancora, Foglia, gettoni_di_legge
 from importers.lettore.totali import _norm
 
@@ -166,7 +167,12 @@ _RISULTATO_PRECEDENTE = re.compile(
 
 def _da_regola(f: Foglia) -> Classe | None:
     """La classe che il nome decide senza modello: il risultato di un esercizio precedente nello SP (sp12g), dal
-    passivo come conto del netto, dall'attivo come netto in diminuzione. Il lato resta quello della colonna."""
+    passivo come conto del netto, dall'attivo come netto in diminuzione. Il lato resta quello della colonna.
+    Una variazione del fondo ammortamento che non nomina il cespite, dal passivo, e' un fondo delle immobilizzazioni:
+    la categoria la sceglie poi `componi` (la piu' grande, decisione del proprietario 2026-12-22)."""
+    if (f.sezione == "SP" and _lato_colonna(f) == "R" and "sp03.F" in tavola.rettifiche_ammesse("R")
+            and variazione_fondo_senza_famiglia(f.etichetta or "")):
+        return _classe("sp03.F", "regola")
     if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search((f.etichetta or "").upper()):
         return None
     lato = _lato_colonna(f)

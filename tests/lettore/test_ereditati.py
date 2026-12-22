@@ -208,6 +208,8 @@ IMPORTI_FONDI = [
     {}, {"sp03b": Decimal("-200"), "sp03": Decimal("50")}, {"sp02a": Decimal("10"), "sp02g": Decimal("-5")},
     {"sp04d": Decimal("-1"), "sp06a": Decimal("-3")}, {"sp03": Decimal("-7")}, {"sp03b": Decimal("0")},
     {"sp03a": Decimal("100"), "sp03b": Decimal("-30"), "sp03c": Decimal("50")},
+    {"sp02a": Decimal("10"), "sp02d": Decimal("-30")}, {"sp04a": Decimal("50"), "sp04b": Decimal("-700")},
+    {"sp04a": Decimal("900"), "sp04b": Decimal("-200")}, {"sp03": Decimal("20"), "sp03b": Decimal("-30")},
 ]
 
 
@@ -224,13 +226,23 @@ def test_deriva_netta_fondi_negativi():
             "la correzione in importers/lettore/_ereditati.py")
 
 
-def test_deriva_clamp_immobilizzazioni_negative():
+def test_deriva_immobilizzazioni_negative():
     for bs in ({}, {"sp03_immob_materiali": Decimal("-200")}, {"sp02_immob_immateriali": Decimal("5"),
                "sp04_immob_finanziarie": Decimal("-0.5")}, {"sp06_crediti_breve": Decimal("-9")}):
         a, b = dict(bs), dict(bs)
-        assert e.clamp_immobilizzazioni_negative(a) == conti_snello._clamp_immobilizzazioni_negative(b) and a == b, (
-            f"clamp_immobilizzazioni_negative ha preso una strada diversa da import_snello.conti su {bs!r}: decidi "
+        assert e.immobilizzazioni_negative(a) == conti_snello._immobilizzazioni_negative(b) and a == b == bs, (
+            f"immobilizzazioni_negative ha preso una strada diversa da import_snello.conti su {bs!r}: decidi "
             "se portare la correzione in importers/lettore/_ereditati.py")
+
+
+def test_deriva_variazione_fondo_senza_famiglia():
+    _costante(e.VARIAZIONE_FONDO_AMM_RE, scp._VARIAZIONE_FONDO_AMM_RE, "VARIAZIONE_FONDO_AMM_RE",
+              "situazione_contabile_parser")
+    for d in DESCRIZIONI_CESPITI + ["VARIAZ.FONDO AMM.TO AL 31/10", "VAR. FONDO AMM", "VARIAZ. F.DO AMM. MATERIALI",
+                                    "VARIAZIONE FONDO AMM.TO IMPIANTI"]:
+        assert e.variazione_fondo_senza_famiglia(d) == scp._variazione_fondo_senza_famiglia(d), (
+            f"variazione_fondo_senza_famiglia ha preso una strada diversa da situazione_contabile_parser su {d!r}: "
+            "decidi se portare la correzione in importers/lettore/_ereditati.py")
 
 
 DESCRIZIONI_CESPITI = [

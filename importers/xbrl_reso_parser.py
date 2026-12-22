@@ -777,8 +777,10 @@ def _costruisci(righe: list[_Riga], colonne: int, vuote_zero: bool = False,
 # --------------------------------------------------------------------------------------
 
 def _campo(percorso: str) -> Optional[str]:
-    from importers.import_snello.percorsi import campo_da_percorso
-    campo = campo_da_percorso(percorso)
+    from importers.lettore.tavola import campo_imposte_anticipate_oltre
+    # le imposte anticipate senza scadenza stampata vanno oltre 12 mesi (regola D14 del proprietario, estesa a ogni
+    # lettore il 2026-12-22); sotto un «esigibili entro» stampato il percorso porta «.E» e restano a breve
+    campo = campo_imposte_anticipate_oltre(percorso)
     if campo is None and re.match(r"^SPA\.C\.II\.5(\.[EO])?$", percorso):
         # "5) verso imprese sottoposte al controllo delle controllanti": credito vero senza un
         # sotto-campo proprio nella tabella di legge dell'importatore, va fra gli altri crediti.

@@ -200,21 +200,21 @@ def test_report_senza_etichette_ne_importi(tmp_path, monkeypatch):
     assert "impianti" not in testo.lower() and "2.000" not in testo
 
 
-def test_fondo_oltre_il_cespite_nelle_anomalie(tmp_path, monkeypatch):
-    # l'eccedenza tagliata dal lettore arriva nelle anomalie come per l'importatore (`conti.py`)
+def test_immobilizzazione_negativa_del_lettore_nel_report(tmp_path, monkeypatch):
+    # l'immobilizzazione negativa tenuta dal lettore (decisione del proprietario 2026-12-22) arriva nel diag del
+    # report come per l'importatore (`conti.py`)
     _nessun_lettore_noto(monkeypatch)
     vero = percorso.importa_col_lettore
 
-    def con_taglio(*a, **k):
+    def con_negativa(*a, **k):
         out = vero(*a, **k)
-        out["diagnostica"]["immobilizzazioni_negative_tagliate"] = [["sp02_immob_immateriali", "4.00"]]
+        out["diagnostica"]["immobilizzazioni_negative"] = [["sp02_immob_immateriali", "-4.00"]]
         return out
-    monkeypatch.setattr(percorso, "importa_col_lettore", con_taglio)
+    monkeypatch.setattr(percorso, "importa_col_lettore", con_negativa)
     monkeypatch.setattr(llm_provider, "chiama_gx10_json", _mai)
     r = import_snello.importa(_pdf(tmp_path, _schema_di_legge()))
     assert r.report["fonte"] == "deterministico:lettore"
-    assert ["sp02_immob_immateriali", "4.00"] in r.report["anomalie"]
-    assert r.report["diag"]["immobilizzazioni_negative_tagliate"] == [["sp02_immob_immateriali", "4.00"]]
+    assert r.report["diag"]["immobilizzazioni_negative"] == [["sp02_immob_immateriali", "-4.00"]]
 
 
 def test_dettagli_del_lettore_non_si_rifanno_dopo_l_adozione():

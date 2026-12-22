@@ -98,11 +98,10 @@ def _per_sezione(coppie_sp: list, coppie_ce: list) -> list:
 
 
 def _anomalie(bs: dict, diag: dict) -> list:
-    # Un'immobilizzazione negativa non sopravvive oltre conti.py (_clamp_immobilizzazioni_negative
-    # la azzera sempre): il controllo diretto su bs resta solo come rete di sicurezza, mai la
-    # fonte primaria - l'eccedenza tagliata la dichiara diag.
-    dirette = [[campo, str(bs[campo])] for campo in _IMMOBILIZZAZIONI_CAMPI if campo in bs and bs[campo] < 0]
-    return dirette + diag.get("immobilizzazioni_negative_tagliate", [])
+    # Un'immobilizzazione negativa resta com'e' stampata (decisioni del proprietario 2026-12-22, prima
+    # conti.py la azzerava): si legge direttamente dal foglio, per ogni lettore; l'avviso all'utente lo
+    # aggiunge ``verdetti.avvisi_immobilizzazioni_negative``.
+    return [[campo, str(bs[campo])] for campo in _IMMOBILIZZAZIONI_CAMPI if campo in bs and bs[campo] < 0]
 
 
 def _unclassified_mass(diag: dict) -> Decimal:
@@ -238,7 +237,7 @@ def _risultato_deterministico(_det: dict, struttura, modo: str, t0: float) -> "R
     _diag_det = {"non_mappati": [], "escluse": [], "risultato_stampato": None,
                  "lato_corretti": 0, "lato_irrisolti": [], "risultato_duplicato": [],
                  "padri_esclusi": [], "fonte": _det["parser"],
-                 "immobilizzazioni_negative_tagliate": list(_det.get("immobilizzazioni_negative_tagliate") or []),
+                 "immobilizzazioni_negative": list(_det.get("immobilizzazioni_negative") or []),
                  "immobilizzazioni_solo_totale": list(_det.get("immobilizzazioni_solo_totale") or [])}
     report = {
         "esito": _det["esito"], "modo": modo, "fonte": f"deterministico:{_det['parser']}",
@@ -315,8 +314,8 @@ def _tenta_lettore(file_path: str) -> tuple[dict | None, dict]:
             e["prior_stato"] = out["prior_stato"]
             if diag.get("prior_rifiuto"):
                 e["prior_rifiuto"] = diag["prior_rifiuto"]
-            # un fondo oltre il proprio cespite, azzerato dal lettore come da `conti.py`: va nelle anomalie
-            e["immobilizzazioni_negative_tagliate"] = list(d.get("immobilizzazioni_negative_tagliate") or [])
+            # un'immobilizzazione negativa tenuta com'e' stampata, come da `conti.py` (2026-12-22)
+            e["immobilizzazioni_negative"] = list(d.get("immobilizzazioni_negative") or [])
             e["immobilizzazioni_solo_totale"] = list(d.get("immobilizzazioni_solo_totale") or [])
             return e, {"esito": "adottato", **rep}
         if "misura" in e.get("lettura", {}):

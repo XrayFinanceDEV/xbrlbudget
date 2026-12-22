@@ -480,17 +480,31 @@ def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
 
 
+# da importers/import_snello/conti.py:_dettaglio_negativo_tenuto (decisioni del proprietario 2026-12-22)
+def _dettaglio_negativo_tenuto(importi: dict, aggregato: str) -> bool:
+    """Il dettaglio negativo resta com'e' stampato in B.III, e in B.I/B.II quando l'immobilizzazione e' negativa
+    nel suo insieme (vedi la docstring in conti.py)."""
+    from importers.import_snello.percorsi import NOMI
+    from importers.iv_cee_hierarchy import detail_fields
+
+    if aggregato == "sp04":
+        return True
+    codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
+    return importi.get(aggregato, Decimal(0)) + sum((importi.get(c, Decimal(0)) for c in codici), Decimal(0)) < 0
+
+
 def netta_fondi_negativi(importi: dict) -> dict:
-    """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
-    totale - la somma di tutti i suoi dettagli - e i dettagli spariscono (decisione del proprietario
-    2026-12-21, SUP-18/#68: vedi la docstring in conti.py)."""
+    """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni immateriali o
+    materiali resta negativo dopo la sottrazione del fondo dentro un aggregato positivo, l'aggregato si tiene
+    SOLO come totale - la somma di tutti i suoi dettagli - e i dettagli spariscono (decisione del proprietario
+    2026-12-21, SUP-18/#68). B.III e un'immobilizzazione negativa nel suo insieme restano come sono stampate
+    (2026-12-22): vedi la docstring in conti.py."""
     from importers.import_snello.percorsi import NOMI
     from importers.iv_cee_hierarchy import detail_fields
 
     importi = dict(importi)
     for aggregato in IMMOBILIZZAZIONI:
-        if not _dettagli_negativi(importi, aggregato):
+        if not _dettagli_negativi(importi, aggregato) or _dettaglio_negativo_tenuto(importi, aggregato):
             continue
         totale = importi.get(aggregato, Decimal(0))
         for c in (d.split("_")[0] for d in detail_fields(NOMI[aggregato])):
@@ -507,25 +521,23 @@ def immobilizzazioni_solo_totale(importi: dict) -> list:
     out = []
     for aggregato in IMMOBILIZZAZIONI:
         negativi = _dettagli_negativi(importi, aggregato)
-        if negativi:
+        if negativi and not _dettaglio_negativo_tenuto(importi, aggregato):
             out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
     return out
 
 
-# da importers/import_snello/conti.py:_clamp_immobilizzazioni_negative, main c57e232
-def clamp_immobilizzazioni_negative(bs: dict) -> list:
-    """Un fondo non puo' mai superare il proprio cespite lordo: un'immobilizzazione netta ancora negativa a
-    livello di AGGREGATO (dopo ``netta_fondi_negativi``) si azzera - mai spostata su un altro campo, ne' lasciata
-    negativa - e l'eccedenza tagliata si dichiara (resta sbilancio dichiarato)."""
+# da importers/import_snello/conti.py:_immobilizzazioni_negative (decisioni del proprietario 2026-12-22)
+def immobilizzazioni_negative(bs: dict) -> list:
+    """[[campo, importo]] per ogni immobilizzazione negativa nel suo insieme: resta com'e' stampata e si dichiara,
+    mai azzerata (prima ``clamp_immobilizzazioni_negative``)."""
     from importers.import_snello.percorsi import NOMI
 
-    tagliate = []
+    out = []
     for breve in IMMOBILIZZAZIONI:
         pieno = NOMI.get(breve)
         if pieno and bs.get(pieno, Decimal(0)) < 0:
-            tagliate.append([pieno, str((-bs[pieno]).quantize(Decimal("0.01")))])
-            bs[pieno] = Decimal(0)
-    return tagliate
+            out.append([pieno, str(bs[pieno].quantize(Decimal("0.01")))])
+    return out
 
 
 # da importers/situazione_contabile_parser.py:_FONDO_AMM_HEAD_RE, main c57e232
@@ -595,3 +607,17 @@ def dettaglio_sp03(desc_upper: str) -> Optional[str]:
             or re.search(r'\bIMP\b', desc_upper)):
         return 'sp03b_impianti_macchinari'
     return None
+
+
+# da importers/situazione_contabile/regole.py:_VARIAZIONE_FONDO_AMM_RE (decisione del proprietario 2026-12-22)
+VARIAZIONE_FONDO_AMM_RE = re.compile(
+    r'\bVAR(?:IAZ\w*)?\.?\s*(?:DEL\s+|DEI\s+)?F(?:ONDO|ONDI|\.?\s?DO|\.?\s?DI)\b\.?\s*(?:DI\s+)?AMM')
+
+
+# da importers/situazione_contabile/regole.py:_variazione_fondo_senza_famiglia (decisione del proprietario 2026-12-22)
+def variazione_fondo_senza_famiglia(desc_upper: str) -> bool:
+    """Una variazione del fondo ammortamento che non dice di quale cespite (ne' una famiglia di dettaglio, ne'
+    materiali/immateriali)."""
+    d = desc_upper.upper()
+    return (bool(VARIAZIONE_FONDO_AMM_RE.search(d)) and dettaglio_sp02(d) is None
+            and dettaglio_sp03(d) is None and not re.search(r'\bMATER', d))

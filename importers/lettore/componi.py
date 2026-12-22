@@ -16,9 +16,9 @@ from decimal import Decimal
 from calculations.ce_result import calculate_ce_result
 from importers.import_snello import percorsi
 from importers.lettore import tavola
-from importers.lettore._ereditati import (FONDO_AMM_HEAD_RE, clamp_immobilizzazioni_negative, dettaglio_sp02,
-                                          dettaglio_sp03, immobilizzazioni_solo_totale,
-                                          netta_fondi_negativi)
+from importers.lettore._ereditati import (FONDO_AMM_HEAD_RE, dettaglio_sp02, dettaglio_sp03,
+                                          immobilizzazioni_negative, immobilizzazioni_solo_totale,
+                                          netta_fondi_negativi, variazione_fondo_senza_famiglia)
 from importers.lettore.classifica import Classe
 from importers.import_snello.verifica import soglia as soglia_adozione
 from importers.lettore.diagnosi import TOLLERANZA_ARROTONDAMENTO
@@ -42,7 +42,7 @@ class Composizione:
     scelte: list[str] = field(default_factory=list)   # scelte dichiarate (es. ce17 senza verso trattato da costo)
     rettifiche: Decimal = _ZERO      # massa delle rettifiche passate dalla colonna opposta: i totali stampati la
                                      # contano, attivo e passivo composti no (entrambi scendono di tanto)
-    tagliate: list = field(default_factory=list)      # [[campo, eccedenza]]: fondo oltre il cespite, azzerato
+    negative: list = field(default_factory=list)      # [[campo, importo]]: immobilizzazione negativa, tenuta com'e'
     spostati: Decimal = _ZERO        # massa dei saldi negativi passati all'altro lato (D12): attivo e passivo composti
                                      # ne salgono entrambi, i totali stampati no
     solo_totale: list = field(default_factory=list)   # [[aggregato, [dettagli negativi]]]: tenuto solo come totale
@@ -281,6 +281,22 @@ def _abbina_fondi(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict
             assegna(fondo, classi[c.id].macro, _campo_del_cespite(classi[c.id]), "etichetta")
             continue
         cat = _categoria_cespite(fondo.etichetta)
+        if cat is None and cespiti and variazione_fondo_senza_famiglia(fondo.etichetta):
+            # una variazione del fondo che non nomina il cespite va sulla categoria di immobilizzazioni con l'importo
+            # piu' grande, della stessa colonna (decisione del proprietario 2026-12-22)
+            per_categoria: dict[tuple[str, str], Decimal] = {}
+            for c in cespiti:
+                k = (classi[c.id].macro, _campo_del_cespite(classi[c.id]))
+                per_categoria[k] = per_categoria.get(k, _ZERO) + importo_sp(c)
+            macro, campo = max(sorted(per_categoria), key=lambda k: per_categoria[k])
+            resta = fondo.importo
+            for c in sorted((c for c in cespiti if (classi[c.id].macro, _campo_del_cespite(classi[c.id]))
+                             == (macro, campo)), key=lambda c: -residuo[c.id]):
+                preso = min(resta, residuo[c.id])
+                residuo[c.id] -= preso
+                resta -= preso
+            assegna(fondo, macro, None if campo == macro else campo, "categoria piu' grande")
+            continue
         stessi = [c for c in cespiti if cat is not None and famiglia[c.id] == cat]
         if not stessi or sum((residuo[c.id] for c in stessi), _ZERO) < fondo.importo:
             scelte.append(f"fondo senza cespite che lo contenga, resta la classe del modello ({classi[fondo.id].macro}): "
@@ -318,10 +334,11 @@ def _abbina_fondi(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict
 
 
 def _somma(importi: dict[str, Decimal]) -> tuple[dict, dict, list]:
-    """bs, ce e le immobilizzazioni tagliate: un fondo piu' fine del lordo si netta all'aggregato, un fondo oltre
-    il cespite azzera l'aggregato e si dichiara - le regole dell'importatore (`conti.py`), mai una seconda."""
+    """bs, ce e le immobilizzazioni negative: un fondo piu' fine del lordo dentro un aggregato positivo lascia il
+    solo totale, un'immobilizzazione negativa nel suo insieme resta com'e' e si dichiara (decisioni del
+    proprietario 2026-12-22) - le regole dell'importatore (`conti.py`), mai una seconda."""
     bs, ce = percorsi.completa(netta_fondi_negativi(importi))
-    return bs, ce, clamp_immobilizzazioni_negative(bs)
+    return bs, ce, immobilizzazioni_negative(bs)
 
 
 def _totali(bs: dict[str, Decimal]) -> tuple[Decimal, Decimal]:
@@ -420,7 +437,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
         _aggiungi(importi, campo, importo)
         chiusure.append({"campo": campo, "importo": importo, "motivo": "arrotondamento"})
 
-    bs, ce, tagliate = _somma(importi)
+    bs, ce, negative = _somma(importi)
     ha_ce = any(f.sezione == "CE" and f.importo for f in foglie)
     # utile stampato contro utile del CE: chiude sul secchio del lato che manca
     stampato = next((a.importo for a in ancore if a.chiave == "utile"), None)
@@ -429,7 +446,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
         if _ZERO < abs(d) <= soglia:
             # utile stampato piu' alto: mancano ricavi; piu' basso: mancano costi
             chiudi(tavola.altri_di("ce04") if d > 0 else tavola.altri_di("ce06"), abs(d))
-            bs, ce, tagliate = _somma(importi)
+            bs, ce, negative = _somma(importi)
 
     if ha_ce:
         importi["sp13"] = _utile(ce)
@@ -439,7 +456,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
         sp13_da = "stampato"
     else:
         sp13_da = "assente"
-    bs, ce, tagliate = _somma(importi)
+    bs, ce, negative = _somma(importi)
     if "sp13" in importi and righe_risultato:
         s_ris = soglia_adozione(_totali(bs)[0])
         del_periodo = righe_di_questo_risultato(righe_risultato, importi["sp13"], s_ris)
@@ -449,7 +466,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
                 continue
             _aggiungi(importi, "sp12g", segno)
             scelte.append(f"risultato di un altro esercizio negli utili portati a nuovo (sp12g): {f.id}")
-        bs, ce, tagliate = _somma(importi)
+        bs, ce, negative = _somma(importi)
 
     att, pas = _totali(bs)
     gap = att - pas
@@ -458,7 +475,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
             chiudi(tavola.altri_di("sp16"), gap)      # manca passivo
         else:
             chiudi(tavola.altri_di("sp06"), -gap)     # manca attivo
-        bs, ce, tagliate = _somma(importi)
+        bs, ce, negative = _somma(importi)
         att, pas = _totali(bs)
 
     spostati = -sum(spostate.values(), _ZERO)     # positivo: attivo e passivo composti ne salgono entrambi
@@ -484,4 +501,4 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
     if abs(att - pas) > soglia:
         blocchi.append("pareggio")
     return Composizione(bs, ce, scarti, blocchi, chiusure, senza_classe, att - pas, sp13_da, scelte,
-                        rettifiche, tagliate, spostati, immobilizzazioni_solo_totale(importi))
+                        rettifiche, negative, spostati, immobilizzazioni_solo_totale(importi))

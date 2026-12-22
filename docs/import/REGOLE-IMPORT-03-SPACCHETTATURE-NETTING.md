@@ -277,25 +277,46 @@ La formulazione è scelta perché dà:
 Ordine di prelievo: altri debiti (dove atterrano i fondi misclassificati) → tributari → altri a
 lungo, ciascuno specchiato sull'aggregato. Floor a zero ovunque.
 
-### Immobilizzazione netta negativa: vietata
+### Immobilizzazione negativa: resta com'è stampata (dal 2026-12-22)
 
-Il netto è sempre clampato a zero. Un fondo non può eccedere il proprio lordo: un netto negativo
-è **sempre** una misclassificazione (budget_330/365/435), e un attivo negativo non è mai un
-valore IV-CEE valido.
+Decisioni del proprietario del 2026-12-22, che sostituiscono il vecchio divieto (il netto clampato a
+zero, l'eccedenza come sbilancio dichiarato):
 
-Specularmente, la riduzione dell'ancora è cappata ai lordi presenti: un fondo senza il suo
-asset non deve restringere l'ancora.
+- **Immobilizzazioni finanziarie (B.III) stampate negative** (un deposito o una caparra ricevuti
+  registrati fra le immobilizzazioni con saldo avere): `sp04` e il suo dettaglio restano negativi come
+  sono stampati. Non sono un fondo oltre il costo, quindi nemmeno un dettaglio negativo di B.III dentro
+  un aggregato positivo lascia il solo totale.
+- **Immobilizzazioni nette negative nel loro insieme** (il fondo supera il costo e il documento stampa,
+  o i suoi conti danno, il netto negativo): `sp02`/`sp03` restano negativi, **dettagli compresi**, che
+  sommano all'aggregato.
 
-Quando è il **documento** a stampare un fondo più grande del costo storico (budget_1452: fondi
-degli immateriali 1.086,25 su un lordo di 1.000), il clamp resta giusto e l'eccedenza resta
-sbilancio dichiarato, mai spostata altrove. L'importatore la dichiara in
-`diag["immobilizzazioni_negative_tagliate"]` e l'utente legge l'avviso «FONDO OLTRE IL COSTO
-STORICO», che nomina il campo e l'eccedenza (`pdf_importer._avvisi_fondi_snello`): prima vedeva
-solo un generico «bilancio sbilanciato di 86,25».
+L'utente legge sempre «IMMOBILIZZAZIONI NEGATIVE (esercizio | esercizio precedente)» con l'importo e la
+causa abituale (`import_pdf/verdetti.avvisi_immobilizzazioni_negative`, chiamata da `pdf_importer` sul
+foglio che si salva: vale per ogni lettore), e la corregge in Rettifiche se è un debito o un fondo
+attribuito al cespite sbagliato. Si dichiara in `diag["immobilizzazioni_negative"]` (`[[campo, importo]]`,
+sempre presente: `conti._immobilizzazioni_negative`, copia `_ereditati.immobilizzazioni_negative`) e fra
+le anomalie del report. Prima il taglio lasciava uno sbilancio grande quanto il negativo stampato: un
+B.III negativo per più di metà dell'attivo faceva rifiutare la lettura come «non riuscita» su un documento che quadra al
+centesimo con quel negativo.
+
+Dove si applica: `conti.py` (lettura del modello), il lettore (`componi`), la situazione contabile a
+sezioni contrapposte (`best_effort_estrazione`, prima azzerava `sp02`/`sp03`/`sp04`) e `build_iv_cee`
+dei parser di layout (che prima azzerava aggregato e dettagli; con l'aggregato positivo nulla cambia,
+e la riduzione dell'ancora conta allora tutto il fondo). Restano col vecchio taglio solo i percorsi
+dell'importatore classico (`contra.net_contra_accounts`, il riscatto vision `build_sp_from_vision`).
+
+A valle un negativo non rompe la quadratura né la gerarchia (somme con segno) e non rende l'anno
+inaffidabile; gli indici di copertura delle immobilizzazioni escono negativi o gonfiati. Il
+previsionale non lo gestisce ancora: un `sp02`/`sp03` negativo in apertura produce un ammortamento
+negativo il primo anno (`projection_common.ammortamento_categoria`), e un `sp04` negativo si porta a
+zero (`forecast_engine`, `max(ZERO, …)`) con la differenza in cassa — da correggere in Rettifiche prima
+del previsionale.
 
 ### Sotto-voce di immobilizzazione negativa: resta solo il totale (dal 2026-12-21)
 
-Un documento può stampare **negativa una sotto-voce** di immobilizzazioni con l'aggregato positivo
+Vale per B.I e B.II con l'aggregato **positivo** (dal 2026-12-22 B.III e un'immobilizzazione negativa
+nel suo insieme restano come sono stampate, sezione sopra). Un documento può stampare **negativa una
+sotto-voce** di immobilizzazioni con l'aggregato positivo
 (SUP-18, #68: «2) Impianti e macchinario» col fondo oltre il costo, dentro un «Totale
 Immobilizzazioni materiali» positivo). Il totale è giusto e si tiene com'è stampato; la sotto-voce
 negativa non è una voce IV-CEE valida. Decisione del proprietario: l'aggregato si salva **solo come
@@ -308,6 +329,21 @@ sommavano più dell'aggregato, la gerarchia risultava incoerente e il previsiona
 Ripartire il negativo sugli altri dettagli inventerebbe una ripartizione che nessuno ha letto.
 Si dichiara in `diag["immobilizzazioni_solo_totale"]` (`[[aggregato, [dettagli negativi]]]`) e
 l'utente legge «IMMOBILIZZAZIONI SENZA DETTAGLIO»; il dettaglio, se serve, si ripartisce in Rettifiche.
+
+### Variazione del fondo ammortamento che non nomina il cespite (dal 2026-12-22)
+
+Una situazione infrannuale stampa spesso la contropartita delle quote d'ammortamento stimate come un
+solo conto del passivo, «VARIAZ.FONDO AMM.TO AL 31/10», che non dice di quale cespite. Decisione del
+proprietario: va sulla **categoria di immobilizzazioni con l'importo più grande**, della stessa colonna
+e dello stesso anno (il dettaglio più grande; senza dettagli, la macro più grande fra immateriali e
+materiali). La riconosce una regola sola, `situazione_contabile.regole._variazione_fondo_senza_famiglia`
+(«VARIAZ»/«VAR.» + fondo + «AMM», senza famiglia di cespite né «materiali»/«immateriali»; copia in
+`lettore/_ereditati.py`). La applicano il lettore (la classe dal nome, `classifica._da_regola`, senza
+modello; la categoria in `componi._abbina_fondi`, scelta «categoria piu' grande»), `conti.py` sulla
+lettura del modello (`diag["variazioni_fondo"]`, anche quando il modello la mette fra i debiti), la
+situazione contabile a sezioni contrapposte e `build_iv_cee`, qualunque cosa dicano le loro parole chiave.
+Prima il lettore la lasciava senza classe (massa non classificata, lettura non adottata), le contrapposte
+la mettevano sulle materiali per ripiego e `build_iv_cee` fra i debiti.
 
 ### L'applicazione è atomica
 

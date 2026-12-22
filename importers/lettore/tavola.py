@@ -172,6 +172,18 @@ def campo_di_legge(p: str) -> str | None:
     return None
 
 
+def campo_imposte_anticipate_oltre(p: str) -> str | None:
+    """``campo_di_legge`` con la regola D14 del proprietario (2026-10-28, estesa a ogni lettore il 2026-12-22): le
+    imposte anticipate senza una scadenza stampata nel percorso («SPA.C.II.5-ter», non «.E») vanno oltre 12 mesi,
+    ``sp07f``. La usano i lettori che traducono un percorso di legge senza passare dalle classi del lettore
+    (`conti`, `xbrl_reso_parser` e `schema_legge_generico`, `schema_etichette_parser`, `schema_codici_parser`);
+    il lettore applica la stessa regola alle sue classi (`classifica.imposte_anticipate_oltre`)."""
+    campo = campo_di_legge(p)
+    if campo == "sp06f" and not p.endswith(".E"):
+        return "sp07f"
+    return campo
+
+
 def macro_di(campo: str) -> str:
     return _MACRO_DI.get(campo, campo)
 

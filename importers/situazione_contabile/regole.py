@@ -479,6 +479,22 @@ def _sp03_detail_field(desc_upper: str) -> Optional[str]:
         return 'sp03b_impianti_macchinari'
     return None
 
+
+# Una variazione del fondo ammortamento che non nomina la famiglia del cespite («VARIAZ.FONDO AMM.TO AL
+# 31/10», la contropartita delle quote stimate in una situazione infrannuale) va sulla categoria di
+# immobilizzazioni con l'importo piu' grande, dello stesso lato e dello stesso anno: decisione del proprietario
+# 2026-12-22. Prima finiva sulle materiali per ripiego (o restava senza classe nel lettore).
+_VARIAZIONE_FONDO_AMM_RE = re.compile(
+    r'\bVAR(?:IAZ\w*)?\.?\s*(?:DEL\s+|DEI\s+)?F(?:ONDO|ONDI|\.?\s?DO|\.?\s?DI)\b\.?\s*(?:DI\s+)?AMM')
+
+
+def _variazione_fondo_senza_famiglia(desc_upper: str) -> bool:
+    """Una variazione del fondo ammortamento che non dice di quale cespite (ne' una famiglia di dettaglio, ne'
+    materiali/immateriali)."""
+    d = desc_upper.upper()
+    return (bool(_VARIAZIONE_FONDO_AMM_RE.search(d)) and _sp02_detail_field(d) is None
+            and _sp03_detail_field(d) is None and not re.search(r'\bMATER', d))
+
 def _sp04_detail_field(desc_upper: str) -> Optional[str]:
     if 'PARTECIPAZ' in desc_upper:
         return 'sp04a_partecipazioni'

@@ -934,12 +934,14 @@ def _parse_column(rows: Sequence[_Row], column: int) -> Optional[Dict[str, Decim
             if rim_i is not None else Decimal("0")
         )
         sp06 = _sum_maturity(asset_rows, cred_i, cred_end, column, "entro")
+        sp07f = Decimal("0")
         sp07 = _sum_maturity(asset_rows, cred_i, cred_end, column, "oltre")
         total_crediti = _block_value(asset_rows, cred_i, cred_end, column)
         if _VARIANTI.get() and not _close(sp06 + sp07, total_crediti):
             # Task 26 (fix 1a): "imposte anticipate" stampata a parte, a livello della didascalia
             # dei crediti e fuori dal blocco "esigibili entro" (budget_320: 446,00). Non porta
-            # scadenza: si somma ai crediti a breve, per prudenza, e SOLO se cosi' i crediti
+            # scadenza: va oltre 12 mesi, sp07f (regola D14 del proprietario, estesa a ogni lettore
+            # il 2026-12-22; prima si sommava ai crediti a breve), e SOLO se cosi' i crediti
             # chiudono al centesimo sul totale stampato (mai un importo che nessuno ha letto).
             a_parte = sum(
                 (r.value(column) or Decimal("0") for r in asset_rows[cred_i + 1:cred_end]
@@ -947,7 +949,8 @@ def _parse_column(rows: Sequence[_Row], column: int) -> Optional[Dict[str, Decim
                 Decimal("0"),
             )
             if a_parte != 0 and _close(sp06 + sp07 + a_parte, total_crediti):
-                sp06 += a_parte
+                sp07 += a_parte
+                sp07f = a_parte
         sp08 = (
             _block_value(asset_rows, fin_i, liq_i, column)
             if fin_i is not None else Decimal("0")
@@ -1072,6 +1075,7 @@ def _parse_column(rows: Sequence[_Row], column: int) -> Optional[Dict[str, Decim
             "sp05_rimanenze": sp05,
             "sp06_crediti_breve": sp06,
             "sp07_crediti_lungo": sp07,
+            "sp07f_imposte_anticipate_lungo": sp07f,
             "sp08_attivita_finanziarie": sp08,
             "sp09_disponibilita_liquide": sp09,
             "sp10_ratei_risconti_attivi": sp10,
@@ -1443,6 +1447,7 @@ def _parse_compact_balance(rows: Sequence[_Row]) -> Optional[Dict[str, Decimal]]
         # entro + oltre chiude sul totale stampato e la ripartizione per categoria e'
         # leggibile: altrimenti resta l'appiattimento dichiarato di sempre.
         sp17a = Decimal("0")
+        sp07f = Decimal("0")
         crediti_letti = debiti_letti = False
         if _VARIANTI.get():
             e_cr = _optional_direct_value_re(
@@ -1450,14 +1455,16 @@ def _parse_compact_balance(rows: Sequence[_Row]) -> Optional[Dict[str, Decimal]]
             o_cr = _optional_direct_value_re(
                 asset_rows, r"^crediti esigibili oltre l'esercizio successivo", cred_i + 1, total_c_i)
             # "5-ter) imposte anticipate" e' stampata fuori dalle due didascalie di scadenza e
-            # senza scadenza dichiarata: resta a breve (prudenza), mai spostata a lungo.
+            # senza scadenza dichiarata: oltre 12 mesi, sp07f (regola D14 del proprietario,
+            # estesa a ogni lettore il 2026-12-22; prima restava a breve).
             anticipate = _optional_direct_value_re(
                 asset_rows, r"^5-ter\) imposte anticipate", cred_i + 1, total_c_i)
             if o_cr != 0 and e_cr + o_cr + anticipate == sp06:
-                nuovo06 = e_cr + anticipate
+                nuovo06 = e_cr
                 g = nuovo06 - sp06a_pre - sp06e_pre
                 if g >= 0:
-                    sp06, sp07 = nuovo06, o_cr
+                    sp06, sp07 = nuovo06, o_cr + anticipate
+                    sp07f = anticipate
                     sp06g = g
                     sp06a = sp06a_pre
                     if sp06a + sp06e == 0:
@@ -1524,6 +1531,7 @@ def _parse_compact_balance(rows: Sequence[_Row]) -> Optional[Dict[str, Decimal]]
             "sp06e_crediti_tributari_breve": sp06e,
             "sp06g_crediti_altri_breve": sp06g,
             "sp07_crediti_lungo": sp07,
+            "sp07f_imposte_anticipate_lungo": sp07f,
             "sp08_attivita_finanziarie": sp08,
             "sp09_disponibilita_liquide": sp09,
             "sp10_ratei_risconti_attivi": sp10,

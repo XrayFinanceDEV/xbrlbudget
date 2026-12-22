@@ -177,16 +177,16 @@ def test_fondo_nel_dettaglio_del_bene():
     assert k.bs["sp03b_impianti_macchinari"] == D(600) and k.sbilancio == 0
 
 
-def test_fondo_oltre_il_cespite_azzerato_e_dichiarato_come_conti():
-    # stessa regola dell'importatore: dettaglio negativo all'aggregato, aggregato negativo a zero, dichiarato
+def test_fondo_oltre_il_cespite_resta_negativo_e_dichiarato_come_conti():
+    # stessa regola dell'importatore (decisione del proprietario 2026-12-22): l'immobilizzazione negativa nel suo
+    # insieme resta com'e', dettaglio compreso, e si dichiara; il foglio quadra
     foglie = [F("i", 300, etichetta="Impianti"), F("c", 700, etichetta="Cassa"),
               F("f", 500, "R", etichetta="Fondo amm. impianti"), F("d", 500, "R", etichetta="Debiti")]
     classi = {"i": C("sp03", "sp03b"), "c": C("sp09"), "f": R("sp03", "SPA.B.II.F", "sp03b"), "d": C("sp16")}
     k = componi(foglie, classi, [])
-    assert k.bs["sp03_immob_materiali"] == 0 and "sp03b_impianti_macchinari" not in k.bs
-    assert k.tagliate == [["sp03_immob_materiali", "200.00"]]
-    assert k.sbilancio == D(200)       # l'eccedenza tagliata resta sbilancio dichiarato, mai spostata
-    assert "pareggio" in k.blocchi
+    assert k.bs["sp03_immob_materiali"] == D(-200) and k.bs["sp03b_impianti_macchinari"] == D(-200)
+    assert k.negative == [["sp03_immob_materiali", "-200.00"]]
+    assert k.sbilancio == 0 and "pareggio" not in k.blocchi
 
 
 def test_dettaglio_non_kpi_tenuto():
@@ -213,7 +213,8 @@ def test_fondo_senza_cespite_tiene_la_classe_e_si_dichiara():
     foglie = [F("b", 1000, etichetta="Brevetti"), F("f", 300, "R", etichetta="F.do amm. automezzi"),
               F("d", 700, "R", etichetta="Debiti")]
     k = componi(foglie, {"b": C("sp02"), "f": R("sp03", "SPA.B.II.F"), "d": C("sp16")}, [])
-    assert k.bs["sp03_immob_materiali"] == 0          # fondo oltre un cespite assente: tagliato, dichiarato
+    assert k.bs["sp03_immob_materiali"] == D(-300)    # fondo senza il suo cespite: negativo com'e', dichiarato
+    assert k.negative == [["sp03_immob_materiali", "-300.00"]]
     assert any("senza cespite" in s for s in k.scelte)
 
 
@@ -369,7 +370,7 @@ def test_fondo_abbinato_per_etichetta_anche_col_codice_del_conto_nell_etichetta(
               "fi": R("sp03", "SPA.B.II.F"), "fs": R("sp02", "SPA.B.I.F"), "d": C("sp16")}
     k = componi(foglie, classi, [])
     assert k.bs["sp03b_impianti_macchinari"] == 0 and k.bs["sp02_immob_immateriali"] == D(50)
-    assert not k.tagliate and k.sbilancio == 0
+    assert not k.negative and k.sbilancio == 0
 
 
 def test_fondo_per_famiglia_resta_nella_macro_del_modello_se_ci_sta():
@@ -442,3 +443,26 @@ def test_due_totali_della_stessa_macro_che_non_si_sommano_restano_nell_ordine_st
     ancore = [Ancora("ce15", D(300), "tot", ("i",)), Ancora("ce15", D(-300), "c", ("i",))]
     c = componi(foglie, classi, ancore)
     assert c.scarti["ce15"] == D(-600)
+
+
+def test_variazione_del_fondo_senza_cespite_va_sulla_categoria_piu_grande():
+    # Decisione del proprietario 2026-12-22 (cifre inventate): software 500, impianti 120; la variazione del fondo
+    # che non nomina il cespite va sulla categoria con l'importo piu' grande della colonna
+    foglie = [F("s", 500, etichetta="SOFTWARE"), F("i", 120, etichetta="IMPIANTI"),
+              F("v", 60, "R", etichetta="VARIAZ.FONDO AMM.TO AL 30/09"), F("d", 560, "R", etichetta="Debiti")]
+    classi = {"s": C("sp02", "sp02c"), "i": C("sp03", "sp03b"), "v": R("sp03", "SPA.B.II.F"), "d": C("sp16")}
+    k = componi(foglie, classi, [])
+    assert k.bs["sp02c_brevetti"] == D(440) and k.bs["sp03b_impianti_macchinari"] == D(120)
+    assert k.sbilancio == 0
+    assert any("categoria piu' grande" in s and "v" in s for s in k.scelte)
+
+
+def test_immobilizzazioni_finanziarie_negative_restano_come_stampate():
+    # Decisione del proprietario 2026-12-22 (cifre inventate): un deposito a saldo avere fra le immobilizzazioni
+    # finanziarie resta negativo, non passa all'altro lato e non si azzera
+    foglie = [F("dep", -700, etichetta="Depositi cauzionali"), F("c", 900, etichetta="Cassa"),
+              F("d", 200, "R", etichetta="Debiti")]
+    classi = {"dep": C("sp04", "sp04b"), "c": C("sp09"), "d": C("sp16")}
+    k = componi(foglie, classi, [])
+    assert k.bs["sp04_immob_finanziarie"] == D(-700) and k.bs["sp04b_crediti_immob_breve"] == D(-700)
+    assert k.negative == [["sp04_immob_finanziarie", "-700.00"]] and k.sbilancio == 0

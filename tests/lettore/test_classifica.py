@@ -565,3 +565,14 @@ def test_risultato_di_un_esercizio_precedente_e_netto_senza_modello():
     # un voto sui blocchi che non tornano non la tocca
     rivotate = c.rivota([F("a", "DIFFERENZA DA ESERCIZIO PRECEDENTE", lato="L")], out, chiama_json=Finto("sp06"))
     assert rivotate["a"].fonte == "regola"
+
+
+def test_variazione_del_fondo_senza_cespite_e_un_fondo_senza_modello():
+    # Decisione del proprietario 2026-12-22: «VARIAZ.FONDO AMM.TO» dal passivo e' un fondo delle immobilizzazioni (la
+    # categoria la sceglie `componi`); una che nomina il cespite, o dall'attivo, resta al modello.
+    finto = Finto("X")
+    out = c.classifica_macro([F("v", "VARIAZ.FONDO AMM.TO AL 30/09", lato="R"),
+                              F("n", "VARIAZ.FONDO AMM.TO IMPIANTI", lato="R"),
+                              F("a", "VARIAZ.FONDO AMM.TO AL 30/09", lato="L")], chiama_json=finto)
+    assert (out["v"].macro, out["v"].rettifica, out["v"].fonte) == ("sp03", "SPA.B.II.F", "regola")
+    assert set(finto.chiamate[0][1]["properties"]) == {"n", "a"}

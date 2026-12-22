@@ -282,7 +282,7 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
         scarti={k: str(v) for k, v in comp.scarti.items()}, sbilancio=str(comp.sbilancio),
         chiusure=[{**x, "importo": str(x["importo"])} for x in comp.chiusure], scelte=list(comp.scelte),
         sp13_da=comp.sp13_da, senza_colonna=list(senza_colonna(doc, corrente)), rettifiche=str(comp.rettifiche),
-        immobilizzazioni_negative_tagliate=list(comp.tagliate),
+        immobilizzazioni_negative=list(comp.negative),
         immobilizzazioni_solo_totale=list(comp.solo_totale))
     out["diagnostica"] = diag
     return out

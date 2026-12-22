@@ -14,7 +14,7 @@ from importers.import_snello.risultato import (control_caption, has_account_code
                                                sign_by_caption)
 from importers.import_snello.verifica import misura, soglia
 from importers.iv_cee_hierarchy import detail_fields
-from importers.lettore.tavola import campo_di_legge
+from importers.lettore.tavola import campo_di_legge, campo_imposte_anticipate_oltre
 from importers.rimanenze_ce import e_conto_rimanenze, natura_rimanenze
 
 _C = Decimal("0.01")
@@ -162,6 +162,19 @@ def _segno_ce_legge(codice: str, valore: Decimal, testo: str, convenzione: int,
     return abs(valore)
 
 
+def _campo_di_conto(percorso: str, testo: str = "") -> str | None:
+    """Il campo del percorso di legge (``campo_di_legge``), con la regola D14 del proprietario (2026-10-28, estesa a
+    ogni lettore il 2026-12-22): le imposte anticipate senza scadenza stampata vanno oltre 12 mesi (``sp07f``), come
+    nel lettore (``classifica.imposte_anticipate_oltre``). Restano a breve solo con un «entro» stampato, nel percorso
+    («SPA.C.II.5-ter.E») o nel conto. Il percorso «5-ter» da solo non dice la scadenza."""
+    codice = campo_imposte_anticipate_oltre(percorso)
+    if codice == "sp07f" and campo_di_legge(percorso) == "sp06f":
+        from importers.lettore.classifica import scadenza_stampata   # import tardivo: niente cicli
+        if scadenza_stampata(testo or "") == "E":
+            return "sp06f"
+    return codice
+
+
 def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     """I codici brevi dei dettagli di un'immobilizzazione (sp02/sp03/sp04) negativi dopo il fondo."""
     pieno = NOMI.get(aggregato)
@@ -171,20 +184,37 @@ def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
 
 
+def _totale_immobilizzazione(importi: dict, aggregato: str) -> Decimal:
+    """Valore diretto dell'aggregato piu' i suoi dettagli: l'immobilizzazione come la sommera' ``completa``."""
+    codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
+    return importi.get(aggregato, Decimal(0)) + sum((importi.get(c, Decimal(0)) for c in codici), Decimal(0))
+
+
+def _dettaglio_negativo_tenuto(importi: dict, aggregato: str) -> bool:
+    """Un dettaglio negativo resta com'e' stampato (decisioni del proprietario 2026-12-22): in B.III sempre - un
+    deposito o un credito immobilizzato a saldo avere non e' un fondo oltre il costo - e in B.I/B.II quando
+    l'immobilizzazione e' negativa nel suo insieme (il fondo supera il costo e il documento stampa il netto
+    negativo). Solo un dettaglio negativo dentro un aggregato positivo di B.I/B.II lascia il solo totale."""
+    return aggregato == "sp04" or _totale_immobilizzazione(importi, aggregato) < 0
+
+
 def _netta_fondi_negativi(importi: dict) -> dict:
     """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
-    totale - la somma di tutti i suoi dettagli, negativo compreso - e i dettagli spariscono.
+    immateriali o materiali (sp02/sp03) resta negativo dopo la sottrazione del fondo dentro un aggregato
+    positivo, l'aggregato si tiene SOLO come totale - la somma di tutti i suoi dettagli, negativo
+    compreso - e i dettagli spariscono.
 
     Decisione del proprietario (2026-12-21, SUP-18/#68): prima spariva il solo dettaglio negativo e il suo
     importo passava sul valore diretto dell'aggregato. Il totale restava giusto, ma i dettagli rimasti
     sommavano piu' dell'aggregato: gerarchia incoerente, anno da rivedere e previsionale bloccato. Un
     dettaglio negativo non e' una voce IV-CEE valida, e ripartirlo sugli altri inventerebbe una
     ripartizione che nessuno ha letto: si rinuncia al dettaglio di quell'aggregato e lo si dichiara
-    (``_immobilizzazioni_solo_totale``)."""
+    (``_immobilizzazioni_solo_totale``). Non si applica dove il negativo resta com'e' stampato
+    (``_dettaglio_negativo_tenuto``, decisioni del 2026-12-22): B.III, e un'immobilizzazione negativa
+    nel suo insieme."""
     importi = dict(importi)
     for aggregato in _IMMOBILIZZAZIONI:
-        if not _dettagli_negativi(importi, aggregato):
+        if not _dettagli_negativi(importi, aggregato) or _dettaglio_negativo_tenuto(importi, aggregato):
             continue
         codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
         totale = importi.get(aggregato, Decimal(0))
@@ -201,27 +231,58 @@ def _immobilizzazioni_solo_totale(importi: dict) -> list:
     out = []
     for aggregato in _IMMOBILIZZAZIONI:
         negativi = _dettagli_negativi(importi, aggregato)
-        if negativi:
+        if negativi and not _dettaglio_negativo_tenuto(importi, aggregato):
             out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
     return out
 
 
-def _clamp_immobilizzazioni_negative(bs: dict) -> list:
-    """Un fondo non puo' mai superare il proprio cespite lordo: un'immobilizzazione netta
-    ancora negativa a livello di AGGREGATO (dopo ``_netta_fondi_negativi``, che copre solo il
-    dettaglio) e' sempre una misclassificazione, mai un valore IV-CEE valido. Si azzera - mai
-    spostata su un altro campo, ne' lasciata negativa - e l'eccedenza tagliata si dichiara:
-    stessa regola del vecchio importatore
-    (situazione_contabile_parser.build_sp_from_vision, ~L5177-5185: "un fondo non puo' mai
-    superare il proprio cespite lordo ... l'eccedenza tagliata e' massa che non si e' saputa
-    collocare, quindi va nello stesso canale del resto")."""
-    tagliate = []
+def _immobilizzazioni_negative(bs: dict) -> list:
+    """[[campo, importo]] per ogni immobilizzazione (sp02/sp03/sp04) negativa nel suo insieme: resta com'e'
+    stampata, dettagli compresi, e si dichiara - sempre, anche vuota.
+
+    Decisioni del proprietario (2026-12-22): le immobilizzazioni finanziarie stampate negative (depositi o
+    crediti a saldo avere) e le immobilizzazioni nette negative (il fondo supera il costo e il documento stampa
+    il netto negativo) si importano come sono, con l'avviso «IMMOBILIZZAZIONI NEGATIVE»
+    (``verdetti.avvisi_immobilizzazioni_negative``) che cita l'importo. Prima l'aggregato si azzerava e
+    l'eccedenza restava come sbilancio dichiarato: il foglio non quadrava per un importo che il documento
+    stampa, e un B.III negativo di qualche centinaio di migliaia di euro faceva rifiutare la lettura."""
+    out = []
     for breve in _IMMOBILIZZAZIONI:
         pieno = NOMI.get(breve)
         if pieno and bs.get(pieno, Decimal(0)) < 0:
-            tagliate.append([pieno, str((-bs[pieno]).quantize(_C))])
-            bs[pieno] = Decimal(0)
-    return tagliate
+            out.append([pieno, str(bs[pieno].quantize(_C))])
+    return out
+
+
+def _e_variazione_fondo(testo: str | None) -> bool:
+    from importers.situazione_contabile.regole import _variazione_fondo_senza_famiglia   # import tardivo
+    return _variazione_fondo_senza_famiglia(testo or "")
+
+
+def _variazioni_fondo_alla_categoria_maggiore(elementi: list) -> list:
+    """Una variazione del fondo ammortamento che non nomina il cespite («VARIAZ.FONDO AMM.TO AL 31/10») va sulla
+    categoria di immobilizzazioni con l'importo lordo piu' grande della stessa lettura (decisione del proprietario
+    2026-12-22; regola condivisa, ``situazione_contabile.regole._variazione_fondo_senza_famiglia``). Il modello ne
+    sceglie una qualunque, di solito le materiali. Riscrive in posto il campo degli elementi dell'attivo
+    (``(foglia, campo, tradotta)``) e ritorna [[id, campo]] - sempre, anche vuota."""
+    lordo: dict[str, Decimal] = defaultdict(Decimal)
+    variazioni = []
+    for i, (f, codice, _t) in enumerate(elementi):
+        if codice[:4] not in ("sp02", "sp03") or not f.percorso:
+            continue
+        if not e_fondo(f.percorso):
+            lordo[codice] += abs(f.valore)
+        elif _e_variazione_fondo(f.testo):
+            variazioni.append(i)
+    if not variazioni or not lordo:
+        return []
+    campo = max(sorted(lordo), key=lambda k: lordo[k])
+    out = []
+    for i in variazioni:
+        f, _codice, tradotta = elementi[i]
+        elementi[i] = (f, campo, tradotta)
+        out.append([f.id, NOMI.get(campo, campo)])
+    return out
 
 
 def applica_lato(foglie, irrisolti: list | None = None) -> int:
@@ -663,7 +724,11 @@ def da_foglie(foglie):
                 ambigue.append(f)
             continue
 
-        codice = campo_di_legge(f.percorso)
+        if f.percorso.startswith("SPP.") and _e_variazione_fondo(f.testo):
+            # una variazione del fondo ammortamento letta fra i debiti e' un fondo delle immobilizzazioni: la
+            # categoria la sceglie `_variazioni_fondo_alla_categoria_maggiore` (decisione del proprietario 2026-12-22)
+            f.percorso = "SPA.B.II.F"
+        codice = _campo_di_conto(f.percorso, f.testo)
         if codice is None and f.percorso == "CE.A":
             # «A) Valore della produzione» senza A.1-A.5 (un figlio letto lo avrebbe gia' escluso
             # come padre, sopra): la stessa regola di da_coppie (decisione del proprietario
@@ -679,6 +744,7 @@ def da_foglie(foglie):
         if famiglia(codice) in ("att", "pas"):
             _grezzo(f)
         per_famiglia[famiglia(codice)].append((f, codice, False))
+    diag["variazioni_fondo"] = _variazioni_fondo_alla_categoria_maggiore(per_famiglia.get("att", []))
     importi = defaultdict(Decimal)
     convenzioni_colonna_unica = (
         _convenzione_costi([(None, f.valore, c) for f, c, _t in per_famiglia.get("cos", ())]),
@@ -789,7 +855,7 @@ def da_foglie(foglie):
         importi["sp12g"] += pregresso.quantize(_C)
     diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
-    diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
+    diag["immobilizzazioni_negative"] = _immobilizzazioni_negative(bs)
 
     # Il risultato corrente non e' mai una somma di righe stampate: e' sempre l'utile del CE
     # gia' costruito sopra (diagnose, never fabricate - la memoria/CLAUDE.md: "The RISULTATO
@@ -1007,7 +1073,7 @@ def da_coppie(coppie):
                and any(v2 for q2, v2 in uniche if q2 == q)
                for q in tutti):
             continue
-        codice = campo_di_legge(p)
+        codice = _campo_di_conto(p)
         if codice is None and p == "CE.A":
             # «A) Valore della produzione» stampato senza A.1-A.5 (nessuna sotto-voce letta: altrimenti
             # il padre e' gia' caduto sopra). Decisione del proprietario 2026-11-19: va nei ricavi delle
@@ -1047,7 +1113,7 @@ def da_coppie(coppie):
         importi[codice] += v
     diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
-    diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
+    diag["immobilizzazioni_negative"] = _immobilizzazioni_negative(bs)
     diag["imposte_segno_dal_risultato"] = _imposte_col_segno_stampato(ce, diag)
     return bs, ce, diag
 

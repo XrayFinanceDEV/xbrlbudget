@@ -1081,11 +1081,14 @@ di poche decine di euro spostato di lato (ultima voce sotto).
   un debito finanziario negativo dentro la PFN). Fra i 15 verificati cambia un solo file: imposte
   anticipate stampate negative (poche decine di euro) passano agli altri debiti.
 
-**Non** portata in questo lettore: la regola D14 del lettore (imposte anticipate senza scadenza
-stampata oltre 12 mesi, `sp07f`). Questo lettore, come `xbrl_reso_parser`, le tiene in `sp06f`: due
-situazioni CEE dello stesso gestionale che prima adottava il lettore e ora adotta questo (il «T -
-Totale passivo» non le rifiuta più) passano da `sp07f` a `sp06f`. Estendere la D14 ai lettori di
-legge sposta nove file verificati: è una decisione del proprietario.
+**Regola D14 in ogni lettore (decisione del proprietario 2026-12-22).** Le imposte anticipate senza una
+scadenza stampata vanno oltre 12 mesi, `sp07f`, anche in questo lettore e in `xbrl_reso_parser`
+(`tavola.campo_imposte_anticipate_oltre`: «SPA.C.II.5-ter» senza «.E»); restano in `sp06f` solo sotto un
+«esigibili entro» stampato. La stessa funzione la usano `conti.py` (che guarda anche un «entro» nel
+conto), `schema_etichette_parser` e `schema_codici_parser`; `standard_ivcee_parser` la applica alla
+«5-ter) imposte anticipate» stampata fuori dalle scadenze, `build_iv_cee` e la situazione a sezioni
+contrapposte a un conto «imposte anticipate» senza «entro». Prima questo lettore le teneva in `sp06f`.
+Non tocca l'importatore XBRL nativo.
 
 ### Regole del giro 2 di dicembre (2026-12-22, lotto B) sullo schema di legge generico
 
@@ -1685,9 +1688,10 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
    attivo e passivo scendono della stessa massa e il pareggio resta. Poi le regole della lettura del modello, riusate
    tali e quali da `conti.py` (copie in `_ereditati.py` con test di deriva): un dettaglio di `sp02`/`sp03`/`sp04`
    rimasto negativo lascia l'aggregato solo come totale, senza dettagli (`netta_fondi_negativi`, dal 2026-12-21,
-   vedi pagina 03 «Sotto-voce di immobilizzazione negativa»), un aggregato ancora negativo si azzera e
-   l'eccedenza si dichiara (`clamp_immobilizzazioni_negative` → `diagnostica["immobilizzazioni_negative_tagliate"]`,
-   nelle anomalie del report come per la lettura del modello) e resta sbilancio dichiarato, mai spostata. I totali stampati sono
+   vedi pagina 03 «Sotto-voce di immobilizzazione negativa»), salvo in B.III e quando l'immobilizzazione e'
+   negativa nel suo insieme: li' resta com'e' stampata, dettagli compresi, e si dichiara
+   (`immobilizzazioni_negative` → `diagnostica["immobilizzazioni_negative"]`, decisioni del proprietario
+   2026-12-22, pagina 03 «Immobilizzazione negativa»). I totali stampati sono
    **lordi**: la massa rettificata si dichiara in `_netted_contra` (la chiave del percorso C) e si toglie dai totali
    attivo e passivo che il cancello confronta (`percorso._stampati`), come `net_contra_accounts` chiede al chiamante;
    una macro ancorata conta le rettifiche stampate sotto di lei, non quelle portate dall'altra colonna.

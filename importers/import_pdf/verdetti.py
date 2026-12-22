@@ -65,14 +65,6 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
             'VALORE DELLA PRODUZIONE NON DETTAGLIATO: il documento stampa solo il totale di A) '
             '(' + ', '.join(non_dettagliato) + '), messo per intero nei ricavi delle vendite (ce01). '
             'Se comprende variazioni delle rimanenze, incrementi o altri ricavi, ripartirlo in Rettifiche.')
-    tagliate = diag.get('immobilizzazioni_negative_tagliate')
-    if tagliate:
-        # budget_1452: i fondi degli immateriali (1.086,25) superano il costo storico (1.000)
-        avvisi.append(
-            'FONDO OLTRE IL COSTO STORICO: il fondo ammortamento supera il valore lordo del '
-            'cespite (' + ', '.join(f'{campo} eccedenza {v}' for campo, v in tagliate)
-            + '). E\' un errore del documento: l\'immobilizzazione netta e\' stata portata a '
-            'zero e l\'eccedenza resta come sbilancio dichiarato - correggere in Rettifiche.')
     solo_totale = diag.get('immobilizzazioni_solo_totale')
     if solo_totale:
         # SUP-18 (#68), decisione del proprietario 2026-12-21: un dettaglio negativo -> solo il totale
@@ -98,6 +90,51 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
                 f'non tornano con il «Totale Rimanenze» stampato ({esito["totale_stampato"]} €). Nessun importo '
                 f'e\' stato spostato - controllare C.I e C.III in Rettifiche.')
     return avvisi
+
+# Le immobilizzazioni che un documento puo' stampare negative, con la causa abituale (decisioni del proprietario
+# 2026-12-22): in B.I/B.II il fondo ammortamento oltre il costo, in B.III un saldo avere.
+_IMMOBILIZZAZIONI_NEGATIVE = (
+    ('sp02_immob_immateriali', 'immobilizzazioni immateriali (B.I)', 'il fondo ammortamento supera il costo'),
+    ('sp03_immob_materiali', 'immobilizzazioni materiali (B.II)', 'il fondo ammortamento supera il costo'),
+    ('sp04_immob_finanziarie', 'immobilizzazioni finanziarie (B.III)',
+     'un deposito o un credito immobilizzato a saldo avere'),
+)
+
+
+def avvisi_immobilizzazioni_negative(bs: dict | None, prior_bs: dict | None = None) -> list[str]:
+    """Un'immobilizzazione negativa si importa com'e' stampata, mai azzerata (decisioni del proprietario
+    2026-12-22: B.III negativa e immobilizzazioni nette negative), e l'utente lo legge con l'importo. Si guarda il
+    foglio che si salva, quindi vale per ogni lettore: l'aggregato negativo, e un dettaglio negativo dentro un
+    aggregato che non lo e'."""
+    from importers.iv_cee_hierarchy import detail_fields
+
+    def _d(v):
+        try:
+            return Decimal(str(v))
+        except Exception:
+            return None
+
+    avvisi = []
+    for anno, foglio in (('esercizio', bs), ('esercizio precedente', prior_bs)):
+        if not foglio:
+            continue
+        voci = []
+        for campo, nome, causa in _IMMOBILIZZAZIONI_NEGATIVE:
+            totale = _d(foglio.get(campo))
+            if totale is not None and totale < 0:
+                voci.append(f'{nome} €{_euro_it(totale)} ({causa})')
+                continue
+            for dettaglio in detail_fields(campo):
+                v = _d(foglio.get(dettaglio))
+                if v is not None and v < 0:
+                    voci.append(f'{dettaglio} €{_euro_it(v)} dentro le {nome} ({causa})')
+        if voci:
+            avvisi.append(
+                f'IMMOBILIZZAZIONI NEGATIVE ({anno}): il documento stampa ' + '; '.join(voci)
+                + '. Importate come sono stampate, senza azzerarle: verificare in Rettifiche se la voce va '
+                'riclassificata (un debito, o un fondo attribuito al cespite sbagliato).')
+    return avvisi
+
 
 _NOMI_TAPPO = {'sp16g_altri_debiti_breve': 'altri debiti entro 12 mesi (sp16g)',
                'sp06g_crediti_altri_breve': 'altri crediti entro 12 mesi (sp06g)',

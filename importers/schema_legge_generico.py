@@ -326,6 +326,12 @@ def _anni_intestazione(righe: list[list[tuple]], colonne: list[float]) -> dict[i
     for r in righe:
         riga: dict[int, list[int]] = {}
         frase = False
+        parole = [str(w[4]).strip() for w in r]
+        date = [j for j, p in enumerate(parole) if _DATA.match(p)]
+        if len(date) == 1 and date[0] > 0 and parole[date[0] - 1].lower() in ("al", "del"):
+            # una data sola dentro il titolo ("Bilancio di esercizio al 30/09/2026", ripetuto in testa a ogni
+            # pagina): e' la data del documento, non l'intestazione di una colonna (giro 3 di dicembre)
+            continue
         for w in r:
             parola = str(w[4]).strip()
             if re.match(r"^(?:\d{2}[-/.]\d{2}[-/.])?20\d{2}[,;]$", parola):

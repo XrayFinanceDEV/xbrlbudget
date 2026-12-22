@@ -632,24 +632,101 @@ def test_x_totale_di_controllo_con_codice_non_si_riclassifica():
     assert diag["escluse"] == [["4", "X", "1000.00"]]
 
 
-# --- Task 15 (2026-09-27): un'immobilizzazione netta ancora negativa si azzera, mai -------
-# --- lasciata negativa ne' spostata su un altro campo (stessa regola del vecchio ----------
-# --- importatore, build_sp_from_vision) ----------------------------------------------------
+# --- Decisioni del proprietario 2026-12-22: un'immobilizzazione negativa nel suo insieme resta ---
+# --- com'e' stampata, dettagli compresi, e si dichiara (prima si azzerava, Task 15) -------------
 
 
-def test_immobilizzazione_netta_ancora_negativa_si_azzera_e_si_dichiara():
-    """Un fondo che eccede il lordo anche a livello di aggregato (non solo di dettaglio, gia'
-    coperto da _netta_fondi_negativi) si azzera - mai lasciato negativo - e l'eccedenza si
-    dichiara in diag, cosi' che il chiamante la riporti in report['anomalie']."""
-    bs, ce, diag = da_coppie([("SPA.B.II", D("1000")), ("SPA.B.II.F", D("1050")), ("SPP.D.7", D("1050"))])
-    assert bs["sp03_immob_materiali"] == D("0.00")
-    assert diag["immobilizzazioni_negative_tagliate"] == [["sp03_immob_materiali", "50.00"]]
+def test_immobilizzazione_netta_negativa_resta_negativa_e_si_dichiara():
+    """Il fondo eccede il lordo a livello di aggregato: il netto negativo resta (il foglio quadra) e si
+    dichiara in diag, cosi' che il chiamante lo riporti fra le anomalie e nell'avviso."""
+    bs, ce, diag = da_coppie([("SPA.B.II", D("1000")), ("SPA.B.II.F", D("1050")), ("SPP.D.7", D("-50"))])
+    assert bs["sp03_immob_materiali"] == D("-50.00")
+    assert diag["immobilizzazioni_negative"] == [["sp03_immob_materiali", "-50.00"]]
 
 
 def test_immobilizzazione_netta_positiva_non_dichiara_nulla():
     bs, ce, diag = da_coppie([("SPA.B.II", D("1000")), ("SPA.B.II.F", D("400")), ("SPP.D.7", D("600"))])
     assert bs["sp03_immob_materiali"] == D("600.00")
-    assert diag["immobilizzazioni_negative_tagliate"] == []
+    assert diag["immobilizzazioni_negative"] == []
+
+
+def test_immobilizzazione_negativa_nel_suo_insieme_tiene_i_dettagli():
+    # Cifre inventate: costi d'impianto 30 lordi con 40 di fondo (-10), marchi 5 con 8 di fondo (-3): il documento
+    # stampa «Totale immobilizzazioni immateriali» -13. Ogni dettaglio resta com'e' e somma all'aggregato.
+    bs, _, diag = da_coppie([
+        ("SPA.B.I.1", D("30")), ("SPA.B.I.1.F", D("40")), ("SPA.B.I.4", D("5")), ("SPA.B.I.4.F", D("8")),
+        ("SPA.C.IV.1", D("113")), ("SPP.D.7", D("100")),
+    ])
+    assert bs["sp02_immob_immateriali"] == D("-13.00")
+    assert bs["sp02a_costi_impianto"] == D("-10.00") and bs["sp02d_concessioni"] == D("-3.00")
+    assert diag["immobilizzazioni_solo_totale"] == []
+    assert diag["immobilizzazioni_negative"] == [["sp02_immob_immateriali", "-13.00"]]
+
+
+def test_immobilizzazioni_finanziarie_negative_restano_come_stampate():
+    # Cifre inventate: un deposito ricevuto registrato fra le immobilizzazioni finanziarie, saldo avere -700,
+    # dentro un B.III stampato -650 (partecipazioni 50). Ne' azzerato ne' ridotto al solo totale.
+    bs, _, diag = da_coppie([
+        ("SPA.B.III.1", D("50")), ("SPA.B.III.2", D("-700")), ("SPA.C.IV.1", D("900")), ("SPP.D.7", D("250")),
+    ])
+    assert bs["sp04_immob_finanziarie"] == D("-650.00")
+    assert bs["sp04a_partecipazioni"] == D("50.00") and bs["sp04b_crediti_immob_breve"] == D("-700.00")
+    assert diag["immobilizzazioni_solo_totale"] == []
+    assert diag["immobilizzazioni_negative"] == [["sp04_immob_finanziarie", "-650.00"]]
+
+
+def test_b3_con_un_dettaglio_negativo_e_totale_positivo_tiene_il_dettaglio():
+    bs, _, diag = da_coppie([
+        ("SPA.B.III.1", D("900")), ("SPA.B.III.2", D("-200")), ("SPP.D.7", D("700")),
+    ])
+    assert bs["sp04_immob_finanziarie"] == D("700.00") and bs["sp04b_crediti_immob_breve"] == D("-200.00")
+    assert diag["immobilizzazioni_solo_totale"] == [] and diag["immobilizzazioni_negative"] == []
+
+
+# --- Regola D14 del proprietario, estesa a ogni lettore il 2026-12-22: imposte anticipate senza ----
+# --- scadenza stampata oltre 12 mesi (sp07f) ------------------------------------------------------
+
+
+def test_imposte_anticipate_senza_scadenza_vanno_oltre():
+    bs, _, _ = da_coppie([("SPA.C.II.5-ter", D("40")), ("SPA.C.IV.1", D("60")), ("SPP.D.7", D("100"))])
+    assert bs["sp07f_imposte_anticipate_lungo"] == D("40.00") and bs["sp07_crediti_lungo"] == D("40.00")
+    assert "sp06f_imposte_anticipate_breve" not in bs
+
+
+def test_imposte_anticipate_entro_stampato_restano_a_breve():
+    bs, _, _ = da_coppie([("SPA.C.II.5-ter.E", D("40")), ("SPA.C.IV.1", D("60")), ("SPP.D.7", D("100"))])
+    assert bs["sp06f_imposte_anticipate_breve"] == D("40.00")
+    foglie = [_f(1, "L", "40", "SPA.C.II.5-ter", testo="IMPOSTE ANTICIPATE ENTRO 12 MESI"),
+              _f(2, "R", "40", "SPP.D.7")]
+    bs, _, _ = da_foglie(foglie)
+    assert bs["sp06f_imposte_anticipate_breve"] == D("40.00")
+
+
+def test_imposte_anticipate_di_un_conto_senza_scadenza_vanno_oltre():
+    foglie = [_f(1, "L", "40", "SPA.C.II.5-ter", testo="IMPOSTE ANTICIPATE IRES"), _f(2, "R", "40", "SPP.D.7")]
+    bs, _, _ = da_foglie(foglie)
+    assert bs["sp07f_imposte_anticipate_lungo"] == D("40.00")
+
+
+# --- Decisione del proprietario 2026-12-22: una variazione del fondo ammortamento che non nomina ---
+# --- il cespite va sulla categoria di immobilizzazioni con l'importo piu' grande -----------------
+
+
+def test_variazione_del_fondo_senza_cespite_va_sulla_categoria_piu_grande():
+    # Cifre inventate: brevetti 500, impianti 120; il modello mette la variazione fra le materiali
+    foglie = [_f(1, "L", "500", "SPA.B.I.3", testo="SOFTWARE"), _f(2, "L", "120", "SPA.B.II.2", testo="IMPIANTI"),
+              _f(3, "R", "60", "SPA.B.II.F", testo="VARIAZ.FONDO AMM.TO AL 30/09"), _f(4, "R", "560", "SPP.D.7")]
+    bs, _, diag = da_foglie(foglie)
+    assert bs["sp02c_brevetti"] == D("440.00") and bs["sp03b_impianti_macchinari"] == D("120.00")
+    assert bs["sp03_immob_materiali"] == D("120.00")
+    assert diag["variazioni_fondo"] == [["3", "sp02c_brevetti"]]
+
+
+def test_un_fondo_che_nomina_il_cespite_non_si_sposta():
+    foglie = [_f(1, "L", "500", "SPA.B.I.3", testo="SOFTWARE"), _f(2, "L", "120", "SPA.B.II.2", testo="IMPIANTI"),
+              _f(3, "R", "60", "SPA.B.II.2.F", testo="VARIAZ.FONDO AMM.TO IMPIANTI"), _f(4, "R", "560", "SPP.D.7")]
+    bs, _, diag = da_foglie(foglie)
+    assert bs["sp03b_impianti_macchinari"] == D("60.00") and diag["variazioni_fondo"] == []
 
 
 def test_gap_reale_non_si_maschera_dietro_l_utile_ce():
@@ -1262,7 +1339,7 @@ def test_sotto_voce_negativa_lascia_solo_il_totale_e_si_dichiara():
     for dettaglio in ("sp03a_terreni_fabbricati", "sp03b_impianti_macchinari", "sp03c_attrezzature"):
         assert bs.get(dettaglio, D("0")) == D("0")
     assert diag["immobilizzazioni_solo_totale"] == [["sp03_immob_materiali", ["sp03b_impianti_macchinari"]]]
-    assert diag["immobilizzazioni_negative_tagliate"] == []
+    assert diag["immobilizzazioni_negative"] == []
 
 
 def test_sotto_voci_positive_restano_e_non_si_dichiara_nulla():
@@ -1387,3 +1464,12 @@ def test_riga_di_pareggio_con_asterischi_non_e_un_pregresso():  # modo conti
     assert bs["sp13_utile_perdita"] == D("-300.00")
     assert diag["risultato_precedente"] == []
     assert diag["risultato_ambiguo"]["ipotesi"] == "corrente"
+
+
+def test_variazione_del_fondo_letta_fra_i_debiti_e_un_fondo():
+    # il modello la mette fra gli altri debiti: e' comunque un fondo, sulla categoria piu' grande (cifre inventate)
+    foglie = [_f(1, "L", "500", "SPA.B.I.3", testo="SOFTWARE"), _f(2, "L", "120", "SPA.B.II.2", testo="IMPIANTI"),
+              _f(3, "R", "60", "SPP.D.14", testo="VARIAZ.FONDO AMM.TO AL 30/09"), _f(4, "R", "560", "SPP.D.7")]
+    bs, _, diag = da_foglie(foglie)
+    assert bs["sp02c_brevetti"] == D("440.00") and bs.get("sp16g_altri_debiti_breve", D("0")) == 0
+    assert diag["variazioni_fondo"] == [["3", "sp02c_brevetti"]]

@@ -953,9 +953,17 @@ simmetrico. Ogni segno corretto finisce in `diag["ce_segno_forzato"]`
     nulla cambia).
 - **Modo `"conti"`** (`da_foglie`). Con due colonne fisiche si vota per conteggio quale colonna è
   normale per i costi e quale per i ricavi: una foglia sulla propria colonna porta il segno letto
-  così com'è, una foglia sulla colonna dell'altra famiglia è sempre una riduzione. Con una colonna
-  sola ogni voce prende il valore assoluto. Le regole a segno libero del modo `"legge"` qui non
-  esistono.
+  così com'è, una foglia sulla colonna dell'altra famiglia è sempre una riduzione. Con due colonne
+  le regole a segno libero del modo `"legge"` qui non esistono: decide la colonna. Con una colonna
+  sola ogni voce a segno fisso prende il valore assoluto; i campi a segno libero no
+  (`conti._segno_ce_colonna_unica`, giro di dicembre 2026, slug `ce10-segno-perso`: una B.11
+  «−4.000» di uno schema letto a conti diventava un costo, e l'utile si spostava di 2× l'importo):
+  - un conto di rimanenze che dice il suo capo prende il segno dal testo — le iniziali sono un
+    costo e le finali lo riducono, quindi in `ce10` iniziali +, finali −; in `ce02`/`ce03` il
+    contrario. Un elenco di conti stampa iniziali e finali in lordo, senza meno;
+  - `ce16` col testo che nomina solo la perdita su cambi (o solo l'utile) è una perdita (un utile);
+  - altrimenti la variazione tiene il segno letto, moltiplicato per la convenzione di stampa del
+    documento (costi per `ce10`, ricavi per `ce02`/`ce03`/`ce16`), votata come in modo `"legge"`.
 
 Nel modo `"conti"` un importo **dentro la descrizione** di un conto non è un saldo
 (`righe._importo_in_descrizione`, Task 27, budget_243): «beni di valore inferiore euro 516,46» su
@@ -1045,10 +1053,24 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   (`situazione_contabile_parser._be_adotta_orfani`): un conto né padre né figlio per prefisso,
   stampato dopo una radice i cui figli non la sommano, diventa suo figlio solo se figli + orfano
   = radice al centesimo (budget_1478). Il totale stampato decide, non il prefisso.
-- **Il risultato precedente con didascalia neutra prende il segno dalla colonna**
-  (`conti._segno_pregresso`): «RISULT. D'ESERCIZIO PROVV. ANNO PRECEDENTE» senza
-  utile/perdita, a due colonne, è utile nella colonna del passivo e perdita nell'altra
-  (budget_1439); `_is_prior_result_caption` riconosce anche l'abbreviazione «RISULT».
+- **Il risultato precedente prende il segno dalla colonna** (`conti._segno_pregresso`): a due
+  colonne, con una colonna del passivo riconoscibile, nella colonna del passivo vale l'importo
+  stampato (un utile, o una perdita col meno) e nell'altra è una perdita (budget_1439, «RISULT.
+  D'ESERCIZIO PROVV. ANNO PRECEDENTE»); `_is_prior_result_caption` riconosce anche
+  l'abbreviazione «RISULT». Dal giro di dicembre 2026 (slug `segno-pregresso`) la colonna decide
+  qualunque sia la didascalia, e vale anche per il percorso `SPP.A.VIII` dato dal modello: prima
+  decideva solo su una didascalia neutra, e «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata a
+  pareggio fra le attività, con la parola UTILE del lato opposto finita nella stessa riga, entrava
+  come utile. La colonna del passivo la votano le voci di passivo, **non** i risultati (VIII, IX):
+  una perdita sta per natura nell'altra colonna. A colonna unica decide la didascalia quando
+  nomina solo l'utile o solo la perdita; «Utili (perdite) portati a nuovo» li nomina entrambi e
+  vale l'importo stampato (`risultato.sign_by_caption`, slug `segno-utili-perdite-portati`: prima
+  la parola PERDITE rendeva negativo ogni utile portato a nuovo).
+- **Un codice conto ha almeno una cifra** (`risultato.has_account_code`, slug
+  `asterischi-come-codice-conto`): «**** PERDITA DI ESERCIZIO» è la riga di pareggio col
+  marcatore di totale del gestionale, non un conto di patrimonio netto. Presa per conto andava
+  d'ufficio al pregresso, e la perdita entrava due volte (in `sp12g` e in `sp13`); ora passa
+  dall'ipotesi corrente/precedente come ogni riga di risultato senza codice.
 - **Il risultato precedente con la didascalia ma senza importo si ricostruisce dai totali**
   (`situazione_contabile_parser._hier_prior_caption_senza_importo`, decisione del proprietario
   2026-10-28). Su una situazione contrapposta, se sotto il «Totale passività» c'è la didascalia
@@ -1451,6 +1473,10 @@ metà lascia il documento non adottato e l'import prosegue sul percorso di §10.
 - sezione SP/CE assegnata anche su schema con dettaglio e bilanci di verifica, e ripresa a metà documento;
 - un «-» finale nell'etichetta («Utile (Perdita) dell'esercizio -») è un segno, ma solo quando un totale stampato lo
   conferma; il «meno staccato» non si decide da una soglia;
+- una colonna di segni (trattini allineati lontano dall'importo, `profilo._segni_in_colonna`) vuole tre trattini su
+  una pagina; su una pagina di un documento che ne ha già una su un'altra pagina ne bastano due (giro di dicembre
+  2026, slug `meno-staccato-dall-importo`: sulla pagina del passivo i soli VIII e IX col meno, e la perdita
+  dell'esercizio diventava un utile). Il segno vale comunque solo se un totale stampato lo conferma (`leggi_pdf`);
 - due tabelle affiancate (attivo e passivo sulla stessa pagina) hanno i lati dai titoli delle due metà, che vincono
   sul flusso di lettura;
 - lato su tipo ignoto dedotto dalle sezioni;

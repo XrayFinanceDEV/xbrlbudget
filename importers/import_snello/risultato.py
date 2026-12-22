@@ -95,15 +95,34 @@ def has_account_code(desc: str) -> bool:
     ('28/45/090 RISULTATO DI ESERCIZIO') e' un vero conto di patrimonio netto - durante l'anno il
     risultato CORRENTE non e' mai registrato su un conto, solo il pregresso puo' esserlo - quindi
     e' SEMPRE l'anno precedente, deterministico, mai un candidato per l'ipotesi ambigua. Una riga
-    senza codice ('UTILE DI ESERCIZIO') e' la riga di quadratura: resta candidata."""
+    senza codice ('UTILE DI ESERCIZIO') e' la riga di quadratura: resta candidata.
+
+    Un codice conto ha almeno una cifra (giro di dicembre 2026, slug
+    ``asterischi-come-codice-conto``): «**** PERDITA DI ESERCIZIO» e' la riga di pareggio con il
+    marcatore di totale del gestionale, non un conto. Presa per conto finiva sempre al pregresso, e
+    la perdita dell'anno entrava due volte (in sp12g e in sp13)."""
     toks = (desc or "").split()
-    return bool(toks) and bool(_CODICE_CONTO.match(toks[0]))
+    return bool(toks) and bool(_CODICE_CONTO.match(toks[0])) and any(c.isdigit() for c in toks[0])
+
+
+def nomina_utile_e_perdita(desc: str) -> bool:
+    """La didascalia nomina sia l'utile sia la perdita: «VIII - Utili (perdite) portati a nuovo»,
+    «UTILE/PERDITA ESERCIZI PRECEDENTI». Non dice il segno: lo dice l'importo stampato, o la colonna."""
+    d = (desc or "").upper()
+    return 'UTIL' in d and 'PERDIT' in d
 
 
 def sign_by_caption(desc: str, amount: Decimal) -> Decimal:
     """Segno dato dalla didascalia, come ``situazione_contabile_parser._hier_prior_result``:
     valore assoluto, negativo se la didascalia contiene 'PERDIT' - mai il segno di colonna,
     che su queste righe non e' affidabile (un pregresso puo' essere stampato lordo, senza
-    parentesi ne' meno, sul lato Dare o Avere a seconda del gestionale)."""
+    parentesi ne' meno, sul lato Dare o Avere a seconda del gestionale).
+
+    Una didascalia che nomina sia l'utile sia la perdita (``nomina_utile_e_perdita``, la voce
+    di legge «Utili (perdite) portati a nuovo») non decide nulla: vale il segno stampato
+    (giro di dicembre 2026, slug ``segno-utili-perdite-portati``: un utile portato a nuovo
+    stampato positivo diventava una perdita, e il passivo si spostava di 2x l'importo)."""
+    if nomina_utile_e_perdita(desc):
+        return amount
     v = abs(amount)
     return -v if 'PERDIT' in (desc or "").upper() else v

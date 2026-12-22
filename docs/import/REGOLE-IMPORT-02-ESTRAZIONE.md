@@ -1919,7 +1919,7 @@ confronta le foglie documento per documento):
   fra i fondi rischi: 1531); `ce18`/`ce19` escono dalle classi ammesse (D6); ogni riga
   porta anche il codice del conto, e la cache distingue due conti con lo stesso nome e codici diversi. Decisione del
   proprietario (2026-11-11): niente correzioni a parole chiave, la voce la sceglie il modello;
-- **Le regole che decide il codice, dopo il modello** (`classifica.py`, 2026-12-22). Tre regole non bastano
+- **Le regole che decide il codice, dopo il modello** (`classifica.py`, 2026-12-22). Quattro regole non bastano
   nelle istruzioni, perché **il modello non è stabile**: con le stesse domande, parola per parola, e temperatura zero, due
   giri dello stesso giorno danno a qualche conto una voce diversa. I totali quadrano comunque, quindi nessun controllo lo
   vede. Una regola che si legge dal testo stampato (il mastro del documento, il nome del conto) sta nel codice, dove la

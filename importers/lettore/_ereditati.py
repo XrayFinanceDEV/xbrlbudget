@@ -65,9 +65,9 @@ _SCADENZA = re.compile(r"^(?:crediti\s+|debiti\s+|importi\s+)?(?:esigibil[ie]\s+
 # da importers/schema_legge_generico.py:_SCADENZA_IN_CODA, main e3455d6
 _SCADENZA_IN_CODA = re.compile(r"\besigibil[ie]\s+(entro|oltre)\b", re.I)
 
-# da importers/schema_legge_generico.py:_CALCOLATI, main e3455d6
+# da importers/schema_legge_generico.py:_CALCOLATI, ramo fix/giro2-lottoB (2026-12-22)
 _CALCOLATI = (
-    (re.compile(r"^(?:totale\s+)?diff(?:erenza|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
+    (re.compile(r"^(?:totale\s+)?diff(?:erenza|er\.|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
      "Differenza tra valore e costi della produzione"),
     (re.compile(r"^(?:totale\s+)?ris(?:ultato|\.)?\s+prima\s+delle\s+imposte"),
      "Risultato prima delle imposte"),
@@ -84,12 +84,20 @@ def _norm(testo: str) -> str:
     testo = "".join(c for c in unicodedata.normalize("NFKD", testo) if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", testo).strip().casefold()
 
-# da importers/schema_legge_generico.py:_ricompatta_spaziato, main e3455d6
+# da importers/schema_legge_generico.py:_ricompatta_spaziato, ramo fix/giro2-lottoB (2026-12-22)
 def _ricompatta_spaziato(testo: str) -> str:
-    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"."""
+    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"; dentro una didascalia, la sola
+    parola spaziata: "T O T A L E D) DEBITI" -> "TOTALE D) DEBITI" (almeno quattro lettere sole,
+    l'ultima seguita da uno spazio: la "D" di "D)" resta all'enumeratore). Una parola spaziata che
+    comincia con "TOTALE" e prosegue attaccata ("TOTALEPASSIVO") riprende lo spazio dopo "TOTALE"."""
     if re.fullmatch(r"(?:\S ){3,}\S", testo):
-        return testo.replace(" ", "")
-    return testo
+        compatto = testo.replace(" ", "")
+    else:
+        compatto = re.sub(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?=\s|$)",
+                          lambda m: m.group(0).replace(" ", ""), testo)
+    if compatto == testo:
+        return testo
+    return re.sub(r"^(TOTALE|Totale|totale)(?=[^\W\d_]{3})", r"\1 ", compatto)
 
 # da importers/schema_legge_generico.py:_scadenza, main e3455d6
 def _scadenza(testo: str) -> Optional[str]:
@@ -123,7 +131,7 @@ def _codice_puntato(didascalia: str) -> Optional[tuple[list[tuple[str, str]], st
         voci.append((tipo, chiave))
     return voci, m.group(3)
 
-# da importers/schema_legge_generico.py:_forma, ramo fix/giro1d-lotto4 (2026-12-22)
+# da importers/schema_legge_generico.py:_forma, ramo fix/giro2-lottoB (2026-12-22)
 def _forma(didascalia: str) -> Optional[str]:
     """La didascalia nella forma che il cuore del lettore di legge capisce; None = da saltare."""
     t = _ricompatta_spaziato(didascalia.strip())
@@ -161,7 +169,7 @@ def _forma(didascalia: str) -> Optional[str]:
         if m and len(n) < 50:
             return "Totale attivo" if m.group(1).startswith("attiv") else "Totale passivo"
         return "Totale" + t[6:]
-    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultato)\b", n) and "esercizio" in n
+    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultat[oi])\b", n) and "esercizio" in n
             and not re.match(r"^(?:utile|perdita)[^,]*(?:portat|ripianat)", n)):
         return "Utile (perdita) dell'esercizio"
     if _RESO_RE_GRUPPO.match(t):

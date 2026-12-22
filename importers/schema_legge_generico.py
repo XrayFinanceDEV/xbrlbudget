@@ -45,6 +45,9 @@ _EURO = {"€", "�", "eur", "euro"}
 _DATA = re.compile(r"^(?:\d{2}[-/.]\d{2}[-/.])?(20\d{2})$|^\d{2}[-/.]\d{2}[-/.](\d{2})$")
 # Una cella numerica troppo stretta per il suo valore: il gestionale stampa asterischi.
 _TRABOCCATO = re.compile(r"^\*+$")
+# La cella di una colonna di percentuali ("99%", "-3,5%"): sta nella coda degli importi, non e' un importo.
+_PERCENTO = re.compile(r"^-?\d{1,3}(?:[.,]\d+)?%$")
+_FILETTO = re.compile(r"^(?:={3,}|-{3,}|_{3,}|\*{3,}|\.{5,})$")
 _CODICE_CONTO = re.compile(r"^\d{2,3}(?:[./-]\d{1,4}){1,4}$|^\d{5,}$")
 
 # Due token sono nella stessa colonna se i loro bordi destri distano al piu' cosi' (punti).
@@ -57,6 +60,8 @@ _FASCIA_MARGINE = 0.09
 # Una riga senza importi piu' vicina di cosi' (frazione dell'interlinea della pagina) alla riga
 # sopra e' la didascalia di quella andata a capo.
 _A_CAPO = 0.7
+# ... oppure meno di un'interlinea sopra e non oltre questa frazione della distanza dalla riga sotto.
+_PIU_VICINA = 0.85
 
 _RE_ROMANO = re.compile(r"^(VIII|VII|VI|IV|IX|III|II|V|X|I)(?:\s*[\)\.\-–:]\s*|\s+(?=[A-Za-z]))(.*)$")
 _RE_CAPITALE = re.compile(r"^([A-E])\s*[\)\.]\s*(.*)$")
@@ -83,7 +88,7 @@ _SCADENZA = re.compile(r"^(?:crediti\s+|debiti\s+|importi\s+)?(?:esigibil[ie]\s+
 _SCADENZA_IN_CODA = re.compile(r"\besigibil[ie]\s+(entro|oltre)\b", re.I)
 # Subtotali calcolati, comunque abbreviati: alla didascalia che il cuore del lettore riconosce.
 _CALCOLATI = (
-    (re.compile(r"^(?:totale\s+)?diff(?:erenza|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
+    (re.compile(r"^(?:totale\s+)?diff(?:erenza|er\.|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
      "Differenza tra valore e costi della produzione"),
     (re.compile(r"^(?:totale\s+)?ris(?:ultato|\.)?\s+prima\s+delle\s+imposte"),
      "Risultato prima delle imposte"),
@@ -131,10 +136,18 @@ def _anno(m: re.Match) -> int:
 
 
 def _ricompatta_spaziato(testo: str) -> str:
-    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"."""
+    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"; dentro una didascalia, la sola
+    parola spaziata: "T O T A L E D) DEBITI" -> "TOTALE D) DEBITI" (almeno quattro lettere sole,
+    l'ultima seguita da uno spazio: la "D" di "D)" resta all'enumeratore). Una parola spaziata che
+    comincia con "TOTALE" e prosegue attaccata ("TOTALEPASSIVO") riprende lo spazio dopo "TOTALE"."""
     if re.fullmatch(r"(?:\S ){3,}\S", testo):
-        return testo.replace(" ", "")
-    return testo
+        compatto = testo.replace(" ", "")
+    else:
+        compatto = re.sub(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?=\s|$)",
+                          lambda m: m.group(0).replace(" ", ""), testo)
+    if compatto == testo:
+        return testo
+    return re.sub(r"^(TOTALE|Totale|totale)(?=[^\W\d_]{3})", r"\1 ", compatto)
 
 
 def _pieni(valori: list[Optional[Decimal]], n_col: int) -> list[Decimal]:
@@ -145,8 +158,25 @@ def _pieni(valori: list[Optional[Decimal]], n_col: int) -> list[Decimal]:
 # Righe fisiche e colonne
 # --------------------------------------------------------------------------------------
 
+def _righe_verticali(pagina: fitz.Page) -> list[fitz.Rect]:
+    """I riquadri delle righe di testo non orizzontali: la dicitura della tipografia stampata in
+    verticale sul margine ("Stampato con tecnologia di stampa ..."), che non e' del prospetto."""
+    out = []
+    for blocco in pagina.get_text("dict").get("blocks", []):
+        for linea in blocco.get("lines", []):
+            dx, dy = linea.get("dir", (1.0, 0.0))
+            if abs(dy) > abs(dx):
+                out.append(fitz.Rect(linea["bbox"]))
+    return out
+
+
 def _righe_pagina(pagina: fitz.Page) -> list[list[tuple]]:
-    parole = sorted(pagina.get_text("words"), key=lambda w: ((w[1] + w[3]) / 2, w[0]))
+    verticali = _righe_verticali(pagina)
+    parole = [w for w in pagina.get_text("words")
+              if not any(r.contains(fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for r in verticali)]
+    # i filetti stampati a caratteri ("===============", "---------------") non sono testo
+    parole = [w for w in parole if not _FILETTO.match(str(w[4]).strip())]
+    parole = sorted(parole, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
     gruppi: list[list] = []
     for w in parole:
         c = (w[1] + w[3]) / 2
@@ -205,11 +235,25 @@ def _coda_importi(riga: list[tuple]) -> int:
         t = str(riga[k - 1][4]).strip()
         if t == "-" and k > 1 and re.fullmatch(r"\(\d+", str(riga[k - 2][4]).strip()):
             break       # "(18 -" a capo di "19)": il trattino di un intervallo, non una cella vuota
-        if _importo(t) is not None or _norm(t) in _EURO or _TRABOCCATO.match(t):
+        if _norm(t) in _EURO and not _euro_di_un_importo(riga, k - 1):
+            break       # "all'unita' di Euro" lontano dagli importi: la parola e' della didascalia
+        if _importo(t) is not None or _norm(t) in _EURO or _TRABOCCATO.match(t) or _PERCENTO.match(t):
             k -= 1
             continue
         break
     return k
+
+
+def _euro_di_un_importo(riga: list[tuple], i: int) -> bool:
+    """Il simbolo o la parola dell'euro in posizione i sta attaccato a un importo, prima o dopo
+    ("1.000,00 €", "€ 1.000,00"): e' della cella, non della didascalia."""
+    w = riga[i]
+    prima = riga[i - 1] if i > 0 else None
+    dopo = riga[i + 1] if i + 1 < len(riga) else None
+    return bool((prima is not None and _importo(str(prima[4])) is not None
+                 and float(w[0]) - float(prima[2]) <= _STACCO_CELLE)
+                or (dopo is not None and _importo(str(dopo[4])) is not None
+                    and float(dopo[0]) - float(w[2]) <= _STACCO_CELLE))
 
 
 def _bordi(righe: list[list[tuple]]) -> list[float]:
@@ -218,14 +262,19 @@ def _bordi(righe: list[list[tuple]]) -> list[float]:
 
 
 def _colonne_pagina(righe: list[list[tuple]]) -> list[float]:
-    """I bordi destri delle colonne di importi, da sinistra."""
+    """I bordi destri delle colonne di importi, da sinistra. Il bordo della colonna e' il piu' a
+    destra del gruppo, e la colonna c'e' se almeno ``_MIN_IMPORTI_COLONNA`` importi stanno entro
+    ``_TOL_COLONNA`` da quel bordo: gli stessi che la lettura le assegnera'. I numeri sparsi dentro
+    le descrizioni ("ACQ. BENI N. 99", "ANNO 2024", "C/C 1234") si concatenano in un gruppo
+    largo, ma non si allineano: non sono una colonna."""
     gruppi: list[list[float]] = []
     for x in _bordi(righe):
         if gruppi and x - gruppi[-1][-1] <= _TOL_COLONNA:
             gruppi[-1].append(x)
         else:
             gruppi.append([x])
-    return [max(g) for g in gruppi if len(g) >= _MIN_IMPORTI_COLONNA]
+    return [max(g) for g in gruppi
+            if sum(1 for x in g if max(g) - x <= _TOL_COLONNA) >= _MIN_IMPORTI_COLONNA]
 
 
 def _nel_margine(r: list[tuple], altezza: float) -> bool:
@@ -246,9 +295,12 @@ def _testate_ripetute(pagine: list[list[list[tuple]]], altezze: list[float]) -> 
     for numero, righe in enumerate(pagine):
         testi = [" ".join(str(w[4]) for w in r if _norm(str(w[4])) not in _EURO) for r in righe]
         voci = [_forma_strutturale(t) for t in testi]
-        if not any(voci):
-            continue
-        prima, ultima = voci.index(True), len(voci) - 1 - voci[::-1].index(True)
+        if any(voci):
+            prima, ultima = voci.index(True), len(voci) - 1 - voci[::-1].index(True)
+        else:
+            # una pagina senza voci di legge (il seguito di una sezione: "Ratei passivi",
+            # "Risconti passivi"): solo le righe nella fascia di margine possono essere testata
+            prima, ultima = 0, len(voci) - 1
         for k, (r, testo) in enumerate(zip(righe, testi)):
             if voci[k] or _intestazione(testo) or not testo.strip():
                 continue
@@ -425,7 +477,7 @@ def _forma(didascalia: str) -> Optional[str]:
         if m and len(n) < 50:
             return "Totale attivo" if m.group(1).startswith("attiv") else "Totale passivo"
         return "Totale" + t[6:]
-    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultato)\b", n) and "esercizio" in n
+    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultat[oi])\b", n) and "esercizio" in n
             and not re.match(r"^(?:utile|perdita)[^,]*(?:portat|ripianat)", n)):
         return "Utile (perdita) dell'esercizio"
     if reso._RE_GRUPPO.match(t):
@@ -553,6 +605,7 @@ def _grezze_pdf(documento: fitz.Document):
     corpo = [[r for r in righe if not _nel_margine(r, altezze[n])] for n, righe in enumerate(pagine)]
     colonne_doc = _colonne_pagina([r for righe in corpo for r in righe])
     voce_con_importo = False        # la voce aperta porta il suo importo (vedi ``_parziali``)
+    x_saldo: Optional[float] = None  # bordo della colonna "Saldo finale" (vedi ``_bordo_saldo_finale``)
     for numero, righe in enumerate(pagine):
         colonne = _colonne_pagina(righe)
         bordi_pag = _bordi(corpo[numero])
@@ -566,7 +619,7 @@ def _grezze_pdf(documento: fitz.Document):
         passo = salti[len(salti) // 2] if salti else 0.0
         # (didascalia, importi per colonna, colonne traboccate, centro verticale)
         lette: list[list] = []
-        for r, centro in zip(righe, centri):
+        for idx, (r, centro) in enumerate(zip(righe, centri)):
             k = _coda_importi(r)
             importi = [w for w in r[k:] if _importo(str(w[4])) is not None]
             # un importo e' tale solo se sta in una colonna; altrimenti torna nella didascalia
@@ -603,6 +656,8 @@ def _grezze_pdf(documento: fitz.Document):
                     and (not _norm(didascalia) or _e_testata_colonne(didascalia))):
                 continue        # "ANNO 2025 2024": intestazione di colonna, non importi
             con_importi = any(v is not None for v in per_col)
+            if not con_importi and _testata_movimenti(didascalia):
+                continue        # "ATTIVO Saldo iniziale Dare Avere Saldo finale": testata di colonna
             if not con_importi:
                 if _nel_margine(r, altezza) and not _intestazione(didascalia) \
                         and reso._chiave_ripetuta(didascalia) in ripetute:
@@ -615,7 +670,14 @@ def _grezze_pdf(documento: fitz.Document):
                 # riga sopra porta solo gli importi, centrati fra le due righe di una didascalia
                 # spezzata ("C) TRATTAMENTO DI FINE RAPPORTO DI LAVORO" / importi /
                 # "SUBORDINATO"), le tre righe sono una voce sola.
-                if (lette and passo and centro - lette[-1][3] < _A_CAPO * passo
+                # Anche una riga a meno di un'interlinea dalla precedente e chiaramente piu'
+                # vicina a lei che alla seguente: l'interlinea di una didascalia spezzata non e'
+                # sempre stretta come _A_CAPO ("C) TRATTAMENTO ... DI LAVORO" / "SUBORDINATO" a
+                # tre quarti d'interlinea, poi la riga seguente a interlinea piena).
+                sotto = centri[idx + 1] - centro if idx + 1 < len(centri) else None
+                if (lette and passo and (centro - lette[-1][3] < _A_CAPO * passo
+                                         or (sotto is not None and centro - lette[-1][3] < passo
+                                             and centro - lette[-1][3] <= _PIU_VICINA * sotto))
                         and not _forma_strutturale(didascalia) and not _intestazione(didascalia)):
                     sopra = lette[-1]
                     if (not sopra[0].strip() and len(lette) >= 2
@@ -654,8 +716,15 @@ def _grezze_pdf(documento: fitz.Document):
             if len(ruoli) >= 2 and _e_differenza(valori, i, ruoli[0], ruoli[1]):
                 continue
             ruoli.append(i)
-        lette, ruoli, voce_con_importo = _parziali(lette, ruoli, anni_pag, voce_con_importo)
-        ruoli = ruoli[:2]
+        x_saldo = _bordo_saldo_finale(tutte[numero]) or x_saldo
+        if x_saldo is not None:
+            # "Saldo iniziale | Dare | Avere | Saldo finale": i movimenti e il saldo d'apertura del
+            # periodo non sono esercizi; l'esercizio e' il solo saldo finale
+            i = min(range(len(colonne)), key=lambda i: abs(colonne[i] - x_saldo))
+            ruoli = [i] if abs(colonne[i] - x_saldo) <= 70 and i in ruoli else []
+        else:
+            lette, ruoli, voce_con_importo = _parziali(lette, ruoli, anni_pag, voce_con_importo)
+        ruoli = _ruoli_datati(ruoli, anni_pag)[:2]
         n_col = max(n_col, len(ruoli))
         for pos, i in enumerate(ruoli):
             if i in anni_pag and pos not in anni_doc:
@@ -664,7 +733,22 @@ def _grezze_pdf(documento: fitz.Document):
             if traboccate & set(ruoli):
                 raise reso._Rifiuto("importo_illeggibile", didascalia=didascalia)
             grezze.append((numero, didascalia, [pc[i] for i in ruoli]))
+    if n_col == 2 and _colonne_gemelle(grezze):
+        # "Rettifiche | Importazione | Differenza": lo stesso importo stampato due volte su ogni riga
+        # del documento non e' un esercizio precedente, e' una colonna sola
+        grezze = [(p, d, v[:1]) for p, d, v in grezze]
+        n_col = 1
+        anni_doc = {k: a for k, a in anni_doc.items() if k == 0}
     return grezze, n_col, anni_doc
+
+
+def _colonne_gemelle(grezze: list[tuple[int, str, list[Optional[Decimal]]]]) -> bool:
+    """Le due colonne-esercizio portano lo stesso importo su ogni riga del documento che le ha
+    entrambe, e almeno ``_MIN_IMPORTI_COLONNA`` di quegli importi non sono zero. Due esercizi veri
+    non coincidono mai voce per voce in tutto il documento."""
+    coppie = [(v[0], v[1]) for _, _, v in grezze if len(v) == 2 and v[0] is not None and v[1] is not None]
+    return (sum(1 for a, _ in coppie if a != 0) >= _MIN_IMPORTI_COLONNA
+            and all(a == b for a, b in coppie))
 
 
 def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_col: int,
@@ -684,13 +768,43 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
     grezze = _unisci_a_capo(grezze)
     righe_out: list[reso._Riga] = []
     radici_viste: set[str] = set()
-    iniziato = finito = False
+    iniziato = finito = fuori_prospetto = False
     pendente: Optional[reso._Riga] = None     # totale di sezione stampato sul titolo
     ix_con_importi = False
     for indice, (numero, didascalia, valori) in enumerate(grezze):
         if finito:
             break
         ha_importi = any(v is not None for v in valori)
+        if "Passivo" in radici_viste and "Conto economico" not in radici_viste:
+            apre_ce = _apre_conto_economico(didascalia)
+            # i conti d'ordine (schema prima del D.Lgs. 139/2015) stanno dopo il passivo e fuori
+            # dal prospetto: dal loro titolo fino al conto economico nessuna riga e' una voce
+            if fuori_prospetto or (not ha_importi and _CONTI_ORDINE.match(
+                    _norm(_ricompatta_spaziato(didascalia)))):
+                if not apre_ce and _intestazione(didascalia) != ["Conto economico"]:
+                    fuori_prospetto = True
+                    continue
+                fuori_prospetto = False
+            if apre_ce:
+                # "A) VALORE DELLA PRODUZIONE" senza il titolo del conto economico sopra (stampato
+                # solo in testata di pagina, o mai): la sezione A) del conto economico lo apre
+                if pendente is not None:
+                    righe_out.append(pendente)
+                    pendente = None
+                radici_viste.add("Conto economico")
+                righe_out.append(reso._Riga("Conto economico", [], numero))
+        lato = _apre_lato_sp(didascalia)
+        if (lato and "Conto economico" not in radici_viste and lato not in radici_viste
+                and (("Stato patrimoniale" in radici_viste and lato == "Attivo"
+                      and "Passivo" not in radici_viste)
+                     or ("Attivo" in radici_viste and lato == "Passivo"))):
+            # "STATO PATRIMONIALE" e subito "A) Crediti verso soci" (o "B) Immobilizzazioni"), poi
+            # "A) Patrimonio netto" senza un titolo "Passivo": la prima voce di un lato lo apre
+            if pendente is not None:
+                righe_out.append(pendente)
+                pendente = None
+            radici_viste.add(lato)
+            righe_out.append(reso._Riga(lato, [], numero))
         testate_sez = _intestazione(didascalia)
         if ha_importi and not (testate_sez and testate_sez[-1] in ("Attivo", "Passivo")):
             testate_sez = []
@@ -744,7 +858,15 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
             if reso._calcolato(forma) == "utile" and not ix_con_importi:
                 # nel patrimonio netto, senza la sua "IX)", la riga del risultato e' la voce IX
                 forma = "IX - " + forma
+            elif reso._calcolato(forma) == "utile" and ha_importi and not any(valori):
+                continue    # sotto la "IX" con i suoi importi, il risultato ripetuto a zero
             e = reso._enumeratore(forma)
+            if e and e[0] == "R" and e[1] != ["VI"] and re.match(
+                    r"^(?:varie\s+)?altre\s+riserve\b", _norm(re.sub(r"^[IVX]+ - ", "", forma))):
+                # "VII - Altre riserve, distintamente indicate": lo schema prima del D.Lgs.
+                # 139/2015 numerava le altre riserve VII; oggi sono la VI (come "22) Imposte")
+                forma = "VI - " + re.sub(r"^[IVX]+ - ", "", forma)
+                e = reso._enumeratore(forma)
             if e and e[0] == "R":
                 ix_con_importi = e[1] == ["IX"] and ha_importi
         righe_out.append(reso._Riga(forma, _pieni(valori, n_col) if ha_importi else [], numero))
@@ -754,11 +876,13 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
             finito = True
     if pendente is not None:
         righe_out.append(pendente)
+    righe_out = _straordinari_a_zero(righe_out)
     righe_out = _codici_puntati(righe_out)
     righe_out = _numerazione_che_riparte(righe_out)
     righe_out = _totali_senza_didascalia(righe_out)
     righe_out = _ce_a_segno_algebrico(righe_out)
     tol = _tolleranza_dettaglio(righe_out)
+    righe_out = _sottogruppi_senza_enumeratore(righe_out, tol)
     righe_out = _scadenze_con_totale(righe_out, tol)
     righe_out = _togli_scadenze_di_testa(righe_out, tol)
     righe_out = _togli_dettaglio_conti(righe_out, tol)
@@ -767,12 +891,33 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
     righe_out = _imposte_come_totale(righe_out)
     righe_out = _totali_di_sezione_ce(righe_out)
     righe_out = _sezioni_vuote(righe_out)
+    righe_out = _sezioni_finanziarie_nette(righe_out)
     righe_out = _intestazioni_a_trattino(righe_out)
     righe_out = _raggruppamenti_con_dettaglio(righe_out)
     anni = [anni_doc[i] for i in range(n_col) if i in anni_doc]
     if len(anni) != n_col:
         anni = anni[:1] if anni else []
     return righe_out, n_col, anni
+
+
+_CONTI_ORDINE = re.compile(r"^conti d' ?ordine\b")
+
+
+def _apre_lato_sp(didascalia: str) -> Optional[str]:
+    """La prima voce di un lato dello stato patrimoniale: "A) Crediti verso soci" o "B)
+    Immobilizzazioni" per l'attivo, "A) Patrimonio netto" per il passivo; None altrimenti."""
+    n = _norm(_forma(didascalia) or "")
+    if re.match(r"^a\) crediti verso soci\b|^b\) immobilizzazioni$", n):
+        return "Attivo"
+    if re.match(r"^a\) patrimonio netto\b", n):
+        return "Passivo"
+    return None
+
+
+def _apre_conto_economico(didascalia: str) -> bool:
+    """ "A) VALORE DELLA PRODUZIONE": la prima sezione del conto economico, che nello stato
+    patrimoniale non c'e'."""
+    return bool(re.match(r"^a\) valore della produzione\b", _norm(_forma(didascalia) or "")))
 
 
 _DI_CUI_SCADENZA = re.compile(r"^di cui\s+(?:importi\s+)?esigibil[ie]\s+(entro|oltre)\b")
@@ -839,6 +984,35 @@ def _raggruppamenti_con_dettaglio(righe: list[reso._Riga]) -> list[reso._Riga]:
                 continue
         out.append(r)
     return out
+
+
+def _testata_movimenti(testo: str) -> bool:
+    """La testata delle colonne di una situazione contabile coi movimenti: "Dare" e "Avere" fra
+    "Saldo iniziale" e "Saldo finale"."""
+    parole = _norm(testo).split()
+    return {"dare", "avere", "finale"} <= set(parole) and "saldo" in parole
+
+
+def _bordo_saldo_finale(righe: list[list[tuple]]) -> Optional[float]:
+    """Il bordo destro della parola "finale" nella testata coi movimenti, o None."""
+    for r in righe:
+        if _testata_movimenti(" ".join(str(w[4]) for w in r)):
+            finale = [w for w in r if _norm(str(w[4])) == "finale"]
+            if finale:
+                return float(finale[-1][2])
+    return None
+
+
+def _ruoli_datati(ruoli: list[int], anni_pag: dict[int, int]) -> list[int]:
+    """Quando la testata della pagina mette due anni diversi sopra due colonne-esercizio, gli
+    esercizi sono quelle colonne: una colonna di importi senza anno sopra non e' un esercizio.
+    Sono i numeri dentro le descrizioni dei conti ("C/C 1234", "MUTUO N. 5678") che, incolonnati
+    per caso, fanno una colonna a sinistra: presa per il primo esercizio spingerebbe fuori il
+    secondo. Senza due anni in testata decide l'ordine, come sempre."""
+    datati = [i for i in ruoli if i in anni_pag]
+    if len({anni_pag[i] for i in datati}) < 2:
+        return ruoli
+    return datati
 
 
 def _parziali(lette: list[list], ruoli: list[int], anni_pag: dict[int, int],
@@ -910,7 +1084,7 @@ def _unisci_a_capo(grezze: list) -> list:
             sillaba = re.search(r"[^\W\d_]-$", p_did or "")
             if (p_num == numero and senza and p_did and not _intestazione(p_did)
                     and not _intestazione(didascalia) and not _e_testata_colonne(p_did)
-                    and (reso._frase_aperta(p_did) or sillaba)
+                    and (reso._frase_aperta(_ricompatta_spaziato(p_did)) or sillaba)
                     and not _forma_strutturale(didascalia)):
                 unione = p_did[:-1] + didascalia if sillaba else p_did + " " + didascalia
                 out[-1] = (numero, unione, valori)
@@ -918,8 +1092,14 @@ def _unisci_a_capo(grezze: list) -> list:
             # il seguito, senza importi e in minuscolo, di una didascalia che li ha gia'
             # ("b) da titoli ... che non costituiscono" / "partecipazioni"); una sotto-voce
             # ("da imprese controllate") porta invece i suoi importi e resta una riga sua
-            if (p_num == numero and not senza and not any(v is not None for v in valori)
-                    and continua and p_did):
+            # ... o che comincia in maiuscolo sotto una didascalia rimasta a meta' frase ("C)
+            # TRATTAMENTO DI FINE RAPPORTO DI 1.000" / "LAVORO SUBORDINATO")
+            if (p_num == numero and not senza and not any(v is not None for v in valori) and p_did
+                    and (continua or (reso._frase_aperta(_ricompatta_spaziato(p_did)) and didascalia.strip()
+                                      and not didascalia.rstrip().endswith(":")
+                                      and not _forma_strutturale(didascalia)
+                                      and not _intestazione(didascalia)
+                                      and not _e_testata_colonne(didascalia)))):
                 out[-1] = (numero, p_did + " " + didascalia, p_val)
                 continue
         out.append((numero, didascalia, valori))
@@ -957,6 +1137,25 @@ def _totale_di(didascalia: str) -> str:
 # --------------------------------------------------------------------------------------
 # Struttura: dalle righe lette all'albero dello schema
 # --------------------------------------------------------------------------------------
+
+def _straordinari_a_zero(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """ "E) Proventi e oneri straordinari" (lo schema prima del D.Lgs. 139/2015), con le sue "20)
+    proventi" e "21) oneri" e i loro totali, tutta a zero: non porta massa, e i suoi numeri sono
+    quelli che oggi hanno le imposte e il risultato. Si toglie, dal titolo fino al risultato prima
+    delle imposte. Una sezione E con importi resta, e la sua lettura si rifiuta."""
+    try:
+        inizio = next(k for k, r in enumerate(righe)
+                      if reso._enumeratore(r.didascalia) == ("L", ["E"])
+                      and "straordinar" in _norm(r.didascalia)
+                      and any(x.didascalia == "Conto economico" for x in righe[:k]))
+    except StopIteration:
+        return righe
+    fine = next((k for k in range(inizio + 1, len(righe))
+                 if reso._calcolato(righe[k].didascalia) == "prima_imposte"), None)
+    if fine is None or any(any(r.valori) for r in righe[inizio:fine]):
+        return righe
+    return righe[:inizio] + righe[fine:]
+
 
 def _numerazione_che_riparte(righe: list[reso._Riga]) -> list[reso._Riga]:
     """La numerazione dello schema non torna mai indietro: un numero arabo minore di quello
@@ -1060,6 +1259,34 @@ def _totali_senza_didascalia(righe: list[reso._Riga]) -> list[reso._Riga]:
     return out
 
 
+def _sottogruppi_senza_enumeratore(righe: list[reso._Riga], tol: Decimal) -> list[reso._Riga]:
+    """ "Riserve da condono fiscale:" senza importi, le sue righe, poi "TOTALE Riserve da condono
+    fiscale:": un sottogruppo senza enumeratore dentro la voce, col suo subtotale. Il titolo e il
+    subtotale non sono righe della voce: il subtotale, letto come totale, chiuderebbe la voce
+    aperta (la "VII - Altre riserve" sopra) e le righe dopo salirebbero di un livello. Si tolgono
+    i due, e restano le righe, solo se il subtotale e' la loro somma in ogni colonna."""
+    via: set[int] = set()
+    for i, r in enumerate(righe):
+        if r.valori or _strutturale(r.didascalia) or not r.didascalia.strip():
+            continue
+        nome = _parole_nome(r.didascalia)
+        if not nome:
+            continue
+        for j in range(i + 1, len(righe)):
+            t = righe[j]
+            if reso._e_totale(t.didascalia):
+                if t.valori and _parole_nome(t.didascalia) == nome:
+                    corpo = [f.valori for f in righe[i + 1:j] if f.valori]
+                    somma = [sum((v[c] for v in corpo), _ZERO) for c in range(len(t.valori))]
+                    if all(len(v) == len(t.valori) for v in corpo) and _uguali(somma, t.valori, tol):
+                        via.update((i, j))
+                break
+            if _strutturale(t.didascalia) or not t.valori and not _e_conto(t.didascalia) \
+                    and j > i + 1 and not righe[j - 1].valori:
+                break
+    return [r for k, r in enumerate(righe) if k not in via]
+
+
 def _uguali(a, b, tol: Decimal) -> bool:
     return all(abs(x - y) <= tol for x, y in zip(a, b))
 
@@ -1144,7 +1371,9 @@ def _scompone(bersaglio: list[Decimal], valori: list[list[Decimal]], tol: Decima
     cambiata di segno, ma con un segno solo per tutte le colonne. Infine, per poche righe, le
     componenti di segno opposto stampate positive ("17-bis) utili e perdite su cambi (97)":
     "utili su cambi 29", "perdite su cambi 126"): uno stesso segno per riga deve chiudere ogni
-    colonna, e la prima riga resta additiva."""
+    colonna, e la prima riga resta additiva; come sopra, la somma vale anche cambiata di segno
+    ("2) Variazione delle rimanenze 300" sopra "(Rimanenze iniziali) 500" e "Rimanenze finali
+    800": la prima riga si sottrae)."""
     n = len(valori)
     if not n:
         return False
@@ -1171,6 +1400,10 @@ def _scompone(bersaglio: list[Decimal], valori: list[list[Decimal]], tol: Decima
     if any(_uguali(s, bersaglio, tol) or _uguali(s, [-x for x in bersaglio], tol)
            for s in stati[n]):
         return True
+    # una riga a zero in ogni colonna vale lo stesso con qualunque segno: non conta fra le righe
+    # della prova (lo schema stampa spesso decine di conti a zero sotto due che contano)
+    valori = [v for v in valori if any(v)]
+    n = len(valori)
     if n < 2 or n > _MAX_RIGHE_CON_SEGNO:
         return False
     for maschera in range(1, 1 << (n - 1)):
@@ -1179,7 +1412,7 @@ def _scompone(bersaglio: list[Decimal], valori: list[list[Decimal]], tol: Decima
                for (a, va), (b, vb) in itertools.combinations(zip(segni, valori), 2)):
             continue        # due righe uguali di segno opposto si annullano: non e' una prova
         somma = [sum((s * v[c] for s, v in zip(segni, valori)), _ZERO) for c in range(colonne)]
-        if _uguali(somma, bersaglio, tol):
+        if _uguali(somma, bersaglio, tol) or _uguali(somma, [-x for x in bersaglio], tol):
             return True
     return False
 
@@ -1234,13 +1467,22 @@ def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> lis
             k -= 1
         if i < k < fine:
             tagli.append(k)
+        testa = _testa_che_somma(r.valori, righe[i:fine], tol)
+        if testa:
+            tagli.append(i + testa)
+        if any(r.valori) and all(not any(f.valori) for f in righe[i:fine]):
+            # sotto una riga con importo, righe tutte a zero ("Acconti su dividendi 0",
+            # "Copertura parziale perdita 0" sotto la IX): dettaglio o no, non portano massa
+            i = fine
+            continue
         for taglio in tagli:
             # una riga a zero toglie solo conti a zero: con i segni liberi lo zero "si compone"
             # con qualunque mastro e i suoi conti ("Contributi 0" prima di "Altri 4.800" + il
             # suo conto), e si perderebbe massa letta
             if not any(r.valori) and any(any(f.valori) for f in righe[i:taglio]):
                 continue
-            if _scompone(list(r.valori), _valori_corsa(righe[i:taglio]), tol):
+            if (_scompone(list(r.valori), _valori_corsa(righe[i:taglio]), tol)
+                    or _scompone_tra_parentesi(list(r.valori), righe[i:taglio], tol)):
                 i = taglio
                 # "VI - Altre riserve 1", i suoi conti, "Totale altre riserve 1": tolti i conti,
                 # il totale che ripete la voce (stessi importi, stesso nome) va via con loro,
@@ -1252,6 +1494,45 @@ def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> lis
                     i += 1
                 break
     return out
+
+
+_TRA_PARENTESI = re.compile(r"^\(.*\)$")
+
+
+def _scompone_tra_parentesi(bersaglio: list[Decimal], corsa: list[reso._Riga], tol: Decimal) -> bool:
+    """Il dettaglio coi componenti da sottrarre stampati fra parentesi ("(Sconti e abbuoni su
+    acquisti)", "(Rimanenze finali)", "(Ammortamenti)"): la riga fra parentesi conta col meno, le
+    altre col piu', e la somma riproduce la riga in ogni colonna. Solo la somma semplice: le
+    parentesi sono il segno che il documento stampa, non una prova coi segni liberi."""
+    if not any(f.valori and _TRA_PARENTESI.match(f.didascalia.strip()) for f in corsa):
+        return False
+    firmati = [[-v for v in f.valori] if _TRA_PARENTESI.match(f.didascalia.strip()) else list(f.valori)
+               for f in corsa if f.valori]
+    if any(len(v) != len(bersaglio) for v in firmati):
+        return False
+    somma = [sum((v[c] for v in firmati), _ZERO) for c in range(len(bersaglio))]
+    return _uguali(somma, bersaglio, tol) or _uguali(somma, [-x for x in bersaglio], tol)
+
+
+def _testa_che_somma(valori: list[Decimal], corsa: list[reso._Riga], tol: Decimal) -> int:
+    """La testa piu' lunga della corsa che somma alla riga in ogni colonna, contando almeno due
+    righe diverse da zero; 0 se nessuna. "Imposte correnti 1.000" seguita da "IRES 760", "IRAP
+    240" e poi dalla sorella "Imposte relative ad esercizi precedenti 50": la corsa intera non
+    torna, la sua testa si'. Solo la somma semplice, senza segni liberi ne' mastri: e' una prova
+    piu' stretta di ``_scompone``, e il totale stampato della voce la verifica comunque."""
+    somma = [_ZERO] * len(valori)
+    diverse_da_zero = 0
+    migliore = 0
+    for j, f in enumerate(corsa, start=1):
+        if not f.valori:
+            continue
+        if len(f.valori) != len(valori):
+            break
+        somma = [a + b for a, b in zip(somma, f.valori)]
+        diverse_da_zero += 1 if any(f.valori) else 0
+        if diverse_da_zero >= 2 and any(valori) and _uguali(somma, valori, tol):
+            migliore = j
+    return migliore
 
 
 def _lettere_che_ripetono_la_riga(righe: list[reso._Riga]) -> list[reso._Riga]:
@@ -1396,8 +1677,13 @@ def _titoli_con_totale(righe: list[reso._Riga]) -> list[reso._Riga]:
                 pendenti.pop()
             else:
                 livello_pendente = pendenti[-1][0]
+                # il nome uguale prima di quello contenuto: "Totale DEBITI" e' di "D) DEBITI",
+                # non di "14) Altri debiti" che lo contiene
                 voce = next((lv for lv, d in reversed(aperte)
-                             if _stesso_nome(r.didascalia, d)), None)
+                             if _parole_nome(r.didascalia) == _parole_nome(d)), None)
+                if voce is None:
+                    voce = next((lv for lv, d in reversed(aperte)
+                                 if _stesso_nome(r.didascalia, d)), None)
                 if voce is not None and voce < livello_pendente:
                     chiudi_fino(voce + 1)
                     while aperte and aperte[-1][0] >= voce:
@@ -1461,6 +1747,45 @@ def _totali_di_sezione_ce(righe: list[reso._Riga]) -> list[reso._Riga]:
         e_dopo = reso._enumeratore(dopo.didascalia) if dopo is not None else None
         if dopo is not None and ((e_dopo and e_dopo[0] == "L") or reso._calcolato(dopo.didascalia)):
             out[k] = reso._Riga(_TOTALI_SEZIONE_CE[lettera], r.valori, r.pagina)
+    return out
+
+
+# Sezione del conto economico stampata col solo saldo -> (voce del saldo positivo, voce del
+# saldo negativo stampata positiva, nome del totale).
+_SEZIONI_NETTE = {
+    "C": ("16) altri proventi finanziari", "17) interessi e altri oneri finanziari",
+          "Totale proventi e oneri finanziari"),
+    "D": ("18) rivalutazioni", "19) svalutazioni",
+          "Totale delle rettifiche di valore di attivita' e passivita' finanziarie"),
+}
+
+
+def _sezioni_finanziarie_nette(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """ "C) Proventi e oneri finanziari -100" senza sotto-voci (lo schema abbreviato e micro): la
+    sezione e' stampata col suo saldo. Non c'e' un campo per la sezione intera: il saldo va sulla
+    voce del suo segno, colonna per colonna - negativo sugli oneri (17), positivo sui proventi
+    (16); per la D, svalutazioni (19) o rivalutazioni (18) - e il saldo stampato resta il totale
+    della sezione, verificato come ogni altro. E' la massa letta sulla voce che il segno indica:
+    un saldo, non la scomposizione in proventi e oneri, che il documento non stampa (la
+    didascalia lo dichiara)."""
+    out: list[reso._Riga] = []
+    in_ce = False
+    for k, r in enumerate(righe):
+        in_ce = in_ce or r.didascalia == "Conto economico"
+        e = reso._enumeratore(r.didascalia)
+        dopo = righe[k + 1] if k + 1 < len(righe) else None
+        liv_dopo = _livello(dopo.didascalia) if dopo is not None else None
+        if (in_ce and e and e[0] == "L" and e[1][0].upper() in _SEZIONI_NETTE and r.valori
+                and any(r.valori) and not (dopo is not None and (
+                    (liv_dopo is not None and liv_dopo > 1) or reso._e_totale(dopo.didascalia)))):
+            positiva, negativa, totale = _SEZIONI_NETTE[e[1][0].upper()]
+            nota = " (saldo della sezione, stampata senza dettaglio)"
+            out.append(reso._Riga(r.didascalia, [], r.pagina))
+            out.append(reso._Riga(positiva + nota, [max(v, _ZERO) for v in r.valori], r.pagina))
+            out.append(reso._Riga(negativa + nota, [max(-v, _ZERO) for v in r.valori], r.pagina))
+            out.append(reso._Riga(totale, list(r.valori), r.pagina))
+            continue
+        out.append(r)
     return out
 
 

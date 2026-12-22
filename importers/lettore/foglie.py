@@ -22,6 +22,7 @@ from importers.lettore.totali import (DICE_ATTIVO, DICE_PASSIVO, DICE_TOTALE, _C
                                       _RISULTATO, _RISULTATO_ESERCIZIO, _controllo_sotto, _costo_del_risultato,
                                       _norm, _risultato, _su_schema, _valore_di_somma, valore_nel_totale)
 from importers.schema_etichette_parser import percorso as _percorso_etichetta
+from importers.subtotali_stampati import subtotali_accanto_ai_conti
 
 _ZERO = Decimal(0)
 _RUOLI_VALORE = ("esercizio", "saldo")
@@ -1091,9 +1092,23 @@ def _riepiloghi_ripetuti(doc: Documento, righe: list[Riga], colonna: int) -> set
     return out
 
 
+def _subtotali_ad_asterischi(righe: list[Riga]) -> set[str]:
+    """Gli id dei subtotali col codice ad asterischi stampati accanto ai loro conti, per lato e sezione nell'ordine
+    del documento (`subtotali_stampati`, decisione del proprietario 2026-12-22, n. 5): quando i conti non sommano al
+    subtotale nessun totale lo riconosce, e senza questa regola sarebbe una foglia accanto ai suoi conti."""
+    per_lato: dict[tuple[str, str], list[Riga]] = {}
+    for r in righe:
+        per_lato.setdefault((r.lato, r.sezione), []).append(r)
+    out: set[str] = set()
+    for seq in per_lato.values():
+        out |= {seq[i].id for i in subtotali_accanto_ai_conti([r.codice for r in seq])}
+    return out
+
+
 def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
     dal_saldo = 0
     righe = doc.righe_del_prospetto()
+    subtotali = _subtotali_ad_asterischi(righe)
     per_id = {r.id: r for r in righe}
     ordine = {r.id: k for k, r in enumerate(doc.righe)}
     pos = _scorri(righe, doc.contrapposto)
@@ -1108,6 +1123,8 @@ def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
             continue        # conti d'ordine («Sistema improprio …»): non sono conti dello stato patrimoniale (Fase 5)
         if r.id in ripetuti:
             continue        # la ripetizione di un totale stampato altrove (`_riepiloghi_ripetuti`), mai un conto
+        if r.id in subtotali:
+            continue        # un subtotale ad asterischi i cui conti non sommano: si ignora, restano i conti
         if r.intestazione or col is None or _cella(doc, r, col) is None or _chiude_su(doc, r, col, per_id, ordine) \
                 or (_e_controllo(r) and not _totale_senza_conti(r, precedente)
                     and not _di_cui_che_ripartiscono(doc, r, col, per_id)):

@@ -291,7 +291,12 @@ ciò che non si può non sapere. Ogni voce dice la regola e **cosa si rompe** a 
   DETTAGLIATI», senza tappo: i costi li inserisce l'utente in Rettifiche. Un documento che si contraddice da solo (attivo ≠ passivo
   stampati, o utile SP ≠ utile CE stampati, entrambi letti dal testo) si importa com'è con un
   avviso che cita i numeri stampati, senza rilettura (sul risultato la nota dice «bilancio
-  squadrato di partenza»). Un riepilogo di poche macro-voci tipo export
+  squadrato di partenza»), **anche oltre metà del totale attivo** (decisione del proprietario 2026-12-22: la ditta
+  individuale che non stampa il patrimonio netto): lo sbilancio che il documento stampa non conta per il rifiuto, conta
+  solo il resto che non spiega (`verdetti._contraddizione_del_documento`, mai su scansione, OCR o testo corrotto), e una
+  lettura fallita sopra un documento sbilanciato resta un rifiuto. Si importano invece mai i conti d'ordine (non sono
+  partita doppia), e un subtotale ad asterischi («20/05/**») i cui conti non sommano si ignora: restano i conti
+  (`importers/subtotali_stampati.py`, decisioni del proprietario 2026-12-22). Un riepilogo di poche macro-voci tipo export
   xlsx non è un bilancio e si rifiuta (`PDFImportError`). Su uno schema di legge uno squadrato è un
   difetto del lettore da correggere; resta ammesso per bilanci di verifica e sezioni contrapposte.
   Fra i lettori deterministici e il modello c'è il **percorso del lettore** (le foglie del lettore di righe, classe per id dal modello, mai un importo; si adotta solo attraverso lo stesso cancello `deterministico.esito`; interruttore `IMPORT_LETTORE=0`; sulle situazioni contabili prova **prima** di `situazione_contabile_parser`, che resta se il lettore non adotta: `IMPORT_LETTORE_PRIMA`, acceso dal 2026-11-11, `0` = parser prima; le regole del proprietario sulla natura dei conti stanno nelle istruzioni al modello, non in parole chiave (`importers/lettore/regole_proprietario.py`, `IMPORT_REGOLE_NEL_PROMPT`, acceso dal 2026-11-11); → `docs/import/REGOLE-IMPORT-02-ESTRAZIONE.md` §11, `REGOLE-IMPORT-04-QUADRATURE.md` §14). Il ripiego sull'importatore classico resta solo per un'estrazione vuota, una struttura non

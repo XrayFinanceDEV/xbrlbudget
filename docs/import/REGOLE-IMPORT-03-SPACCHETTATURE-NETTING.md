@@ -292,8 +292,9 @@ zero, l'eccedenza come sbilancio dichiarato):
 
 L'utente legge sempre «IMMOBILIZZAZIONI NEGATIVE (esercizio | esercizio precedente)» con l'importo e la
 causa abituale (`import_pdf/verdetti.avvisi_immobilizzazioni_negative`, chiamata da `pdf_importer` sul
-foglio che si salva: vale per ogni lettore), e la corregge in Rettifiche se è un debito o un fondo
-attribuito al cespite sbagliato. Si dichiara in `diag["immobilizzazioni_negative"]` (`[[campo, importo]]`,
+foglio che si salva: vale per ogni lettore), e la corregge in Rettifiche prima del previsionale (decisione del
+proprietario 2026-12-22: il motore non gestisce immobilizzazioni negative, e non le gestirà), riclassificandola
+come debito o spostando il fondo sul cespite giusto. Si dichiara in `diag["immobilizzazioni_negative"]` (`[[campo, importo]]`,
 sempre presente: `conti._immobilizzazioni_negative`, copia `_ereditati.immobilizzazioni_negative`) e fra
 le anomalie del report. Prima il taglio lasciava uno sbilancio grande quanto il negativo stampato: un
 B.III negativo per più di metà dell'attivo faceva rifiutare la lettura come «non riuscita» su un documento che quadra al

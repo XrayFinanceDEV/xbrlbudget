@@ -190,9 +190,9 @@ ciò che non si può non sapere. Ogni voce dice la regola e **cosa si rompe** a 
 - **Un'immobilizzazione negativa si importa com'è stampata, mai azzerata** (decisione del proprietario
   2026-12-22): B.III a saldo avere, e B.I/B.II negative nel loro insieme, dettagli compresi, con l'avviso
   «IMMOBILIZZAZIONI NEGATIVE». Azzerarla lasciava uno sbilancio pari al negativo stampato, fino al rifiuto
-  per «lettura non riuscita». Il previsionale non la gestisce ancora: un `sp02`/`sp03` negativo in apertura
-  dà un ammortamento negativo, un `sp04` negativo torna a zero con la differenza in cassa — va corretta in
-  Rettifiche prima. → `docs/import/REGOLE-IMPORT-03-SPACCHETTATURE-NETTING.md`
+  per «lettura non riuscita». **La correzione spetta all'utente, in Rettifiche, prima del previsionale**
+  (proprietario, 2026-12-22): il motore non la gestisce, e non va adattato — un `sp02`/`sp03` negativo in
+  apertura dà un ammortamento negativo, un `sp04` negativo torna a zero con la differenza in cassa. → `docs/import/REGOLE-IMPORT-03-SPACCHETTATURE-NETTING.md`
 - **Un errore dentro un aggregato è accettato**: l'utente lo rifinisce in Rettifiche. Un errore
   che **attraversa** un aggregato o un confine di KPI no — cambia un numero su cui si decide.
 

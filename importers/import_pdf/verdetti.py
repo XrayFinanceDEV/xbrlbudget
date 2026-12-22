@@ -131,8 +131,9 @@ def avvisi_immobilizzazioni_negative(bs: dict | None, prior_bs: dict | None = No
         if voci:
             avvisi.append(
                 f'IMMOBILIZZAZIONI NEGATIVE ({anno}): il documento stampa ' + '; '.join(voci)
-                + '. Importate come sono stampate, senza azzerarle: verificare in Rettifiche se la voce va '
-                'riclassificata (un debito, o un fondo attribuito al cespite sbagliato).')
+                + '. Importate come sono stampate, senza azzerarle: vanno corrette in Rettifiche prima del '
+                'previsionale, riclassificando la voce (un debito, o un fondo attribuito al cespite sbagliato). '
+                'Il previsionale non gestisce immobilizzazioni negative.')
     return avvisi
 
 

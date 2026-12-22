@@ -1350,3 +1350,59 @@ def test_saldo_dare_e_saldo_avere_letti_come_un_saldo(tmp_path):
         ("P", Decimal("250.00"))
     generali = {a.chiave: a.importo for a in ancore(doc, 0) if a.chiave in ("attivo", "passivo")}
     assert generali == {"attivo": Decimal("1000.00"), "passivo": Decimal("950.00")}
+
+
+# --- Decisioni del proprietario 2026-12-22 (lotto F, cifre inventate) -------------------------------------------
+
+def _elenco_di_conti(tmp_path, conti):
+    voci = [(50, 100, "STATO PATRIMONIALE")]
+    for k, (nome, importo) in enumerate(conti):
+        y = 140 + k * 14
+        voci.append((50, y, nome))
+        if importo is not None:
+            voci.append((480, y, importo))
+    return _doc(tmp_path, voci)
+
+
+def test_subtotale_ad_asterischi_che_non_somma_non_e_una_foglia(tmp_path):
+    # n. 5: «20/05/**» stampa 999,00 ma i suoi conti sommano 350,00 (conti provvisori non stampati): si ignora
+    doc = _elenco_di_conti(tmp_path, [
+        ("10/05/001 IMPIANTI", "800,00"), ("10/05/002 MACCHINARI", "200,00"), ("10/05/** IMMOBILIZZAZIONI", "1.000,00"),
+        ("20/05/001 BANCA ALFA", "100,00"), ("20/05/002 BANCA BETA", "250,00"), ("20/05/** DEPOSITI BANCARI", "999,00"),
+        ("22/05/001 CASSA", "50,00"), ("22/05/** DENARO IN CASSA", "50,00")])
+    nomi = {f.etichetta for f in foglie_contabili(doc, 0)}
+    assert "BANCA ALFA" in nomi and "BANCA BETA" in nomi and "CASSA" in nomi
+    assert not any("DEPOSITI" in n or "IMMOBILIZZAZIONI" in n for n in nomi)
+
+
+def test_conti_d_ordine_fuori_dal_prospetto(tmp_path):
+    # n. 6: sotto il titolo «CONTI D'ORDINE» nessuna foglia, fino al titolo del conto economico
+    doc = _elenco_di_conti(tmp_path, [("Impianti", "830,00"), ("Banca", "170,00"), ("Capitale", "610,00"),
+                                      ("Fornitori", "390,00"), ("CONTI D'ORDINE", None),
+                                      ("Fideiussioni prestate", "700,00"), ("Beni di terzi", "300,00"),
+                                      ("CONTO ECONOMICO", None), ("Vendite", "900,00"), ("Servizi", "100,00")])
+    nomi = {f.etichetta for f in foglie_contabili(doc, 0)}
+    assert {"Impianti", "Banca", "Vendite", "Servizi"} <= nomi
+    assert not nomi & {"Fideiussioni prestate", "Beni di terzi"}
+
+
+def test_conti_d_ordine_col_titolo_a_cavallo_dei_due_lati(tmp_path):
+    # n. 6: sulle sezioni contrapposte il titolo sta a cavallo del confine e le righe lo spezzano («CONTI» a sinistra,
+    # «D'ORDINE» a destra): prima la garanzia, a un solo lato, era una foglia senza sezione
+    sx = [("Impianti", "830,00"), ("Crediti verso clienti", "420,00"), ("Banca", "170,00"), ("Cassa", "35,00")]
+    dx = [("Capitale sociale", "610,00"), ("Debiti verso fornitori", "390,00"), ("Debiti tributari", "155,00"),
+          ("Utile d'esercizio", "300,00")]
+    p1 = [(40, 100, "STATO PATRIMONIALE"), (40, 120, "Attivita'"), (310, 120, "Passivita'")]
+    for k, ((a, ia), (b, ib)) in enumerate(zip(sx, dx)):
+        y = 140 + 14 * k
+        p1 += [(40, y, a), (280, y, ia), (310, y, b), (560, y, ib)]
+    p1 += [(40, 196, "Totale attivita'"), (280, 196, "1.455,00"), (310, 196, "Totale passivita'"),
+           (560, 196, "1.455,00")]
+    p2 = [(250, 100, "CONTI D'ORDINE"), (40, 120, "Attivita'"), (310, 120, "Passivita'"),
+          (40, 140, "Fideiussioni prestate"), (280, 140, "700,00"), (40, 154, "Totale attivita'"),
+          (280, 154, "700,00"), (310, 154, "Totale passivita'")]
+    doc = _doc(tmp_path, None, pagine=[p1, p2])
+    corrente, _ = colonne_utili(doc)
+    nomi = {f.etichetta for f in foglie_contabili(doc, corrente)}
+    assert {"Impianti", "Banca", "Debiti tributari"} <= nomi
+    assert "Fideiussioni prestate" not in nomi

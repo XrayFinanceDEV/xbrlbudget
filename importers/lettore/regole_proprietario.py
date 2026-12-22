@@ -86,6 +86,10 @@ REGOLE_MACRO: tuple[tuple[str, str], ...] = (
     ("D6", "Nessuna voce straordinaria: sopravvenienze e plusvalenze attive sono altri ricavi (ce04); "
            "sopravvenienze, minusvalenze e oneri straordinari sono oneri diversi (ce12) salvo natura piu' precisa; "
            "le imposte di esercizi precedenti sono imposte (ce20)."),
+    # decisione del proprietario 2026-12-22 (n. 6): il codice li toglie gia' dal titolo della sezione; la regola
+    # vale per quelli che arrivano senza titolo
+    ("ORD", "I conti d'ordine (garanzie e fideiussioni prestate o ricevute, impegni, beni di terzi presso l'impresa, "
+            "rischi) non sono partita doppia e non si importano: rispondi «X»."),
 )
 
 # Passo 2: la sotto-voce, dentro la macro gia' assegnata.

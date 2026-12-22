@@ -306,7 +306,7 @@ def _tenta_lettore(file_path: str) -> tuple[dict | None, dict]:
         # solo conteggi ed esito: mai etichette o importi delle foglie (il report finisce nel DB)
         diag = {k: d[k] for k in _CHIAVI_REPORT if k in d}
         diag["blocchi"] = [str(b) for b in diag.get("blocchi", [])]   # chiavi delle ancore, mai importi
-        e = deterministico.esito("lettore", out["bs"], out["ce"], out["stampati"])
+        e = deterministico.esito("lettore", out["bs"], out["ce"], out["stampati"], documento=file_path)
         rep = {"cancello": e["esito"], **diag}
         if e["adottato"]:
             if out.get("prior_bs") is not None and out.get("prior_ce") is not None:

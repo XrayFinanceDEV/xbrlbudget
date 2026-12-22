@@ -31,6 +31,8 @@ class Riga:
     percorso: str | None = None
     # riga di un partitario che ripete un conto gia' letto nel prospetto (escludi_partitari)
     ripetuta: bool = False
+    # subtotale ad asterischi accanto ai suoi conti (escludi_subtotali) o riga dei conti d'ordine (escludi_conti_d_ordine)
+    esclusa: bool = False
 
 
 def _dec(t: str) -> Decimal:
@@ -580,14 +582,71 @@ def righe_da_pdf(file_path: str, pagine: set[int] | None, ruoli: list[str],
         out.append(Riga(id=r.id, pagina=r.page, lato=r.side, testo=etichetta(r.text),
                         valore=saldo(SimpleNamespace(text=in_colonna), regola, trattini, meno),
                         sezione=r.statement))
-    marca_totali(out)
+    escludi_conti_d_ordine(out)
+    marca_totali([r for r in out if not r.esclusa])
     escludi_partitari(out)
+    escludi_subtotali(out)
     return out
 
 
 def foglie(righe: list[Riga]) -> list[Riga]:
     return [r for r in righe if r.valore is not None and not r.totale and r.testo
-            and not r.ripetuta]
+            and not r.ripetuta and not r.esclusa]
+
+
+_APRE_SEZIONE = re.compile(r"^(?:stato patrimoniale|conto economico|situazione (?:patrimoniale|economica)"
+                           r"|a\W*valore della produzione)\b")
+
+
+def escludi_conti_d_ordine(righe: list[Riga]) -> list[Riga]:
+    """I conti d'ordine non si importano mai (decisione del proprietario 2026-12-22, n. 6): sotto il titolo «CONTI
+    D'ORDINE», anche spezzato fra le due meta' di un prospetto a sezioni contrapposte («CONTI» a sinistra, «D'ORDINE»
+    a destra), le righe di ciascun lato della pagina sono escluse fino a un titolo di sezione («CONTO ECONOMICO»,
+    «A) VALORE DELLA PRODUZIONE») o alla fine della pagina. Un titolo con un importo («50/10/*** CONTI D'ORDINE
+    5.000,00», un mastro del gestionale) non apre nulla."""
+    from importers.subtotali_stampati import titolo_conti_d_ordine, titolo_spezzato
+
+    per_lato: dict[tuple[int, str], list[Riga]] = defaultdict(list)
+    for r in righe:
+        per_lato[(r.pagina, r.lato)].append(r)
+    escluse: list[Riga] = []
+    for (pagina, lato), seq in per_lato.items():
+        altri = [r for (p, l), s in per_lato.items() if p == pagina and l != lato for r in s if r.valore is None]
+        inizio = None
+        for k, r in enumerate(seq):
+            if r.valore is not None:
+                continue
+            if titolo_conti_d_ordine(r.testo) or any(
+                    titolo_spezzato(*((r.testo, a.testo) if lato < a.lato else (a.testo, r.testo))) for a in altri):
+                inizio = k
+                break
+        if inizio is None:
+            continue
+        for r in seq[inizio + 1:]:
+            if r.valore is None and _APRE_SEZIONE.match(re.sub(r"\s+", " ", r.testo.lower()).strip()):
+                break
+            r.esclusa = True
+            escluse.append(r)
+    return escluse
+
+
+def escludi_subtotali(righe: list[Riga]) -> list[Riga]:
+    """I subtotali col codice ad asterischi stampati accanto ai loro conti che nessun totale ha riconosciuto (i conti
+    non sommano: decisione del proprietario 2026-12-22, n. 5) si ignorano e restano i conti
+    (``subtotali_stampati``). Per lato e sezione, nell'ordine di stampa."""
+    from importers.subtotali_stampati import codice_in_testa, subtotali_accanto_ai_conti
+
+    per_lato: dict[tuple[str, str], list[Riga]] = defaultdict(list)
+    for r in righe:
+        if not r.esclusa:
+            per_lato[(r.lato, r.sezione)].append(r)
+    escluse: list[Riga] = []
+    for seq in per_lato.values():
+        for i in subtotali_accanto_ai_conti([codice_in_testa(r.testo) for r in seq]):
+            if not seq[i].totale:
+                seq[i].esclusa = True
+                escluse.append(seq[i])
+    return escluse
 
 
 _MIN_VOCI_PARTITARIO = 3

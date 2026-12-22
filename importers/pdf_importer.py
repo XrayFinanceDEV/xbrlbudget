@@ -1331,7 +1331,13 @@ def import_pdf_balance_sheet(
                         "Importazione non salvata: nessun dato contabile "
                         f"estratto dal documento ({reason})"
                     )
-                _eccezione = _rifiuta_lettura_non_riuscita(file_path, _qd, income_data)
+                # decisione del proprietario 2026-12-22 (n. 3): lo sbilancio che il documento stampa da solo non
+                # conta per il rifiuto; lo si legge dal testo solo se il testo e' affidabile
+                _eccezione = _rifiuta_lettura_non_riuscita(
+                    file_path, _qd, income_data,
+                    testo_affidabile=not (is_scanned or _ocr_source or _text_garbled),
+                    contraddizione_dichiarata=bool(_declared_totals_warning) or (
+                        _snello is not None and _snello.report.get("causa") == "documento_sbilanciato"))
                 if _eccezione and _eccezione not in sc_quadratura_warnings:
                     sc_quadratura_warnings.append(_eccezione)
                 # Sbilancio, mismatch CE/SP o plug mascherato: importabile e

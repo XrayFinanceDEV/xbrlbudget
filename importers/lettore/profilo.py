@@ -609,6 +609,10 @@ _TITOLO_NOTA = re.compile(
 # debole: apre la nota solo se sotto non ci sono le prove di un prospetto (R12).
 _TITOLO_NOTA_DEBOLE = re.compile(r"^informazioni\b")
 _TITOLO_NOTA_OVUNQUE = ("possibilita di utilizzazione",)
+# I conti d'ordine (garanzie, impegni, beni di terzi) non sono partita doppia e non si importano mai (decisione del
+# proprietario 2026-12-22, n. 6): il loro titolo apre una parte che non e' prospetto, fino al titolo successivo, a un
+# titolo di sezione («CONTO ECONOMICO», «A) VALORE DELLA PRODUZIONE») o alla fine della pagina.
+_TITOLO_ORDINE = re.compile(r"^conti d\W?\s*ordine\b")
 # Il titolo di un prospetto e' tutto il rigo: il nome, e al piu' parti e date («STATO PATRIMONIALE - ATTIVO»,
 # «SITUAZIONE PATRIMONIALE dal 01/01/2026 al 30/09/2026»). «Conto economico i canoni corrisposti…» e' prosa.
 _TITOLO_PROSPETTO = re.compile(
@@ -649,6 +653,8 @@ def _titolo_parte(r: RigaFisica) -> str | None:
         return "nota"
     if _TITOLO_NOTA_DEBOLE.match(n):
         return "nota-debole"
+    if _TITOLO_ORDINE.match(n):
+        return "ordine"
     if _TITOLO_PROSPETTO.match(n):
         return "prospetto"
     return None
@@ -702,10 +708,17 @@ def _bande_del_documento(pagine: list[list[RigaFisica]], altezze: list[float], m
     dalla banda prima. Le righe di margine ripetute non sono titoli («Nota integrativa XBRL al … Pag. N»)."""
     bande: list[_Banda] = []
     stato: str | None = None
+    prima_dell_ordine: str | None = None
     for n, righe in enumerate(pagine):
         corrente: _Banda | None = None
+        if stato == "ordine":
+            stato = prima_dell_ordine       # i conti d'ordine finiscono con la loro pagina
         for r in righe:
             t = None if (_nel_margine(r, altezze[n]) and chiave_ripetuta(_testo(r)) in margini) else _titolo_parte(r)
+            if t is None and stato == "ordine" and not _importi_grezzi(r) and _titolo_sezione(r, []) in ("SP", "CE"):
+                t = "prospetto"             # un titolo di sezione chiude i conti d'ordine
+            if t == "ordine" and stato != "ordine":
+                prima_dell_ordine = stato
             if t is not None:
                 stato, corrente = t, None
             if corrente is None:
@@ -751,7 +764,7 @@ def _parti(pagine: list[list[RigaFisica]], altezze: list[float], margini: set[st
     larghezza = max(len(principali), 2)
     provate = set()
     for i, b in enumerate(bande):
-        if b.parte != "nota" and b.prove(larghezza):
+        if b.parte not in ("nota", "ordine") and b.prove(larghezza):
             b.parte = "prospetto"
             provate.add(i)
         elif b.parte == "nota-debole":
@@ -768,7 +781,8 @@ def _parti(pagine: list[list[RigaFisica]], altezze: list[float], margini: set[st
             proprie_prima = _bordi(fuori, minimo=3)
         elif importi:
             proprie_prima = []
-    return {id(r): b.parte for b in bande for r in b.righe}
+    # i conti d'ordine restano fuori dal prospetto come «altro»: nessuna foglia, nessuna ancora, nessuna colonna
+    return {id(r): "altro" if b.parte == "ordine" else b.parte for b in bande for r in b.righe}
 
 
 def _bordi(xs: list[float], minimo: int = 2) -> list[float]:

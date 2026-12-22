@@ -393,6 +393,24 @@ differenza, sta sotto il 50%, la lettura non si rifiuta: si importa con lo sbila
 anche sotto la soglia, purché quei costi spieghino lo sbilancio (budget_1774); mai su un divario che non
 c'entra. Nessun tappo: la ripartizione dei costi la fa l'utente in Rettifiche.
 
+**L'eccezione del documento che si contraddice da solo** (decisione del proprietario 2026-12-22, n. 3). La ditta
+individuale che non stampa il patrimonio netto, un totale attivo stampato diverso dal totale passivo, un utile dello
+SP diverso da quello del CE: il documento non quadra da solo, e la lettura che lo riproduce è fedele. Lo sbilancio
+che il documento stampa non conta per il rifiuto (`verdetti._contraddizione_del_documento`): dai totali stampati
+(`_declared_control_totals`, sul testo, mai un importo del modello) si prova il passivo col risultato dentro (schema
+di legge) e senza (situazione contabile, col risultato stampato accanto al pareggio: utile, perdita, ricavi − costi);
+se una delle convenzioni quadra entro 2 € il documento non si contraddice. Altrimenti vale la convenzione più vicina
+allo sbilancio letto, purché lo riduca, e alla soglia del 50% va solo il **resto** che il documento non spiega: una
+lettura fallita sopra un documento sbilanciato resta un rifiuto. Si importa con l'avviso «BILANCIO SBILANCIATO: il
+documento non quadra da solo (bilancio squadrato di partenza)» che cita attivo, passivo e risultato stampati e la
+differenza, più il resto non spiegato quando c'è; anche sotto la soglia, salvo che lo dica già l'avviso dei totali
+stampati diversi o la contraddizione dell'importatore. Mai su una scansione, un testo OCR o un testo corrotto: lì i
+totali stampati non sono una prova. Un utile dello SP stampato diverso da quello del CE vale anche per i lettori
+deterministici di elenchi di conti (`deterministico.risultati_del_documento`): totale attività − totale passività e
+totale ricavi − totale costi, ciascuno stampato anche su una riga di risultato («Eccedenza (Utile)», «Utile
+d'esercizio»); se la lettura ha sp13 = risultato del CE e lo scarto Attivo/Passivo è al centesimo la differenza dei
+due, si adotta squadrata con `causa: documento_sbilanciato` e l'avviso dei due risultati.
+
 **Un totale attivo stampato negativo** (2026-11-23, budget_1810) è rifiutato come prima, ma col suo motivo:
 «il totale attivo stampato è negativo … la colonna letta non è uno stato patrimoniale»
 (`_totale_attivo_stampato_negativo`). Serve solo a dire il motivo giusto, non cambia mai un esito.

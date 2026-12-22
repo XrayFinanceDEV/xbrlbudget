@@ -1126,7 +1126,21 @@ Righe:
 
 Struttura:
 - **I conti d'ordine stanno fuori dal prospetto**: dal titolo «CONTI D'ORDINE», dopo il passivo, fino al conto
-  economico nessuna riga è una voce.
+  economico nessuna riga è una voce. Vale per ogni lettore (decisione del proprietario 2026-12-22, n. 6: i conti
+  d'ordine non sono partita doppia e non si importano mai): nel lettore di righe il titolo apre una parte «altro»
+  del profilo (`profilo._titolo_parte`), che finisce col titolo seguente, con un titolo di sezione («CONTO
+  ECONOMICO», «A) VALORE DELLA PRODUZIONE») o con la pagina, quindi nessuna foglia, ancora o colonna; nella lettura
+  a conti dell'importatore (`import_snello.righe.escludi_conti_d_ordine`) le righe di ciascun lato sotto il titolo,
+  anche spezzato fra le due metà di un prospetto a sezioni contrapposte («CONTI» a sinistra, «D'ORDINE» a
+  destra); nelle istruzioni al modello la regola ORD (`regole_proprietario`). Un mastro del gestionale chiamato
+  «CONTI D'ORDINE» con un importo non apre nulla.
+- **I subtotali col codice ad asterischi si ignorano quando i loro conti non sommano** (decisione del
+  proprietario 2026-12-22, n. 5; `importers/subtotali_stampati.py`): «20/05/**», «10/**/**» chiudono i conti
+  stampati accanto a loro. Se i conti sommano il totale stampato li riconosce già; se non sommano (conti
+  provvisori o note che il documento non stampa) il subtotale non è mai una foglia e restano i conti. Lo decide
+  la forma del codice e ciò che gli sta accanto (la riga con codice più vicina, sopra o sotto, è un conto o un
+  subtotale di livello più basso), mai il prefisso dei conti; una stampa di soli mastri dello stesso livello li
+  tiene. Nel lettore (`foglie._subtotali_ad_asterischi`) e nella lettura a conti (`righe.escludi_subtotali`).
 - **La prima voce apre la sezione che il documento non intitola**: «A) Crediti verso soci» o «B)
   Immobilizzazioni» subito dopo «STATO PATRIMONIALE» aprono l'attivo, «A) Patrimonio netto» il passivo, «A)
   Valore della produzione» il conto economico; «ATTIVO 1.000» in fondo al lato è il suo totale.

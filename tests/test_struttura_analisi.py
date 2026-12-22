@@ -749,3 +749,105 @@ def test_un_profilo_diverso_da_schema_lascia_il_voto(tmp_path, monkeypatch):
         raise RuntimeError("profilo illeggibile")
     monkeypatch.setattr("importers.lettore.righe.profilo_pdf", rotto)
     assert modo_da_mappe(mappe, pdf=str(tmp_path / "s.pdf")) == "conti"
+
+
+# --- dicembre 2026, giro 2, lotto A: il testo decide le pagine che la vision non classifica in modo stabile ---
+
+_TESTATA = ["31/12/2030", "31/12/2029"]
+
+
+def _pagina(righe, n, tot=9):
+    """Una pagina con la testata ripetuta e il piede «Pagina n di tot» (cifre e nomi inventati)."""
+    return "\n".join(_TESTATA + list(righe) + [f"Pagina {n} di {tot}", "Bilancio di Ditta Esempio"])
+
+
+def _voci(k, zeri=False):
+    out = []
+    for i in range(6):
+        out += [f"- Voce di esempio {k}.{i}", "0" if zeri else f"{k}.{i}00", "0" if zeri else f"{k}.{i}50"]
+    return out
+
+
+def test_le_pagine_fra_due_pagine_dello_sp_con_la_stessa_testata_sono_dello_sp():
+    """2959 (cifre inventate): SP su sei pagine con la stessa testata, la vision ne dava due come nota e una come
+    dettaglio, e una pagina di soli zeri fermava la catena delle continuazioni. Il passivo non lo leggeva nessuno."""
+    from importers.struttura_documento.analisi import _pagine_racchiuse
+    testi = {1: _pagina(["STATO PATRIMONIALE ATTIVO"] + _voci(1), 1),
+             2: _pagina(_voci(2, zeri=True), 2), 3: _pagina(_voci(3), 3), 4: _pagina(_voci(4), 4),
+             5: _pagina(["PASSIVO"] + _voci(5), 5),
+             6: _pagina(_voci(6) + ["CONTO ECONOMICO", "A) Valore della produzione"] + _voci(7), 6),
+             7: _pagina(_voci(8), 7), 8: _pagina(_voci(9), 8),
+             9: _pagina(_voci(1) + ["Utile dell'esercizio", "1.000"], 9)}
+    assert _pagine_racchiuse([1, 5, 6], [6, 7, 9], testi) == ([1, 2, 3, 4, 5, 6], [6, 7, 8, 9])
+
+
+def test_una_pagina_in_mezzo_che_non_ripete_la_testata_o_apre_un_altra_sezione_lascia_il_vuoto():
+    from importers.struttura_documento.analisi import _pagine_racchiuse
+    base = {1: _pagina(["STATO PATRIMONIALE"] + _voci(1), 1), 4: _pagina(_voci(4), 4)}
+    altra_testata = {**base, 2: _pagina(_voci(2), 2), 3: "Allegato\n" + "\n".join(_voci(3))}
+    assert _pagine_racchiuse([1, 4], [], altra_testata) == ([1, 4], [])
+    nota = {**base, 2: _pagina(_voci(2), 2), 3: _pagina(["Nota integrativa"] + _voci(3), 3)}
+    assert _pagine_racchiuse([1, 4], [], nota) == ([1, 4], [])
+    titolo_ce = {**base, 2: _pagina(_voci(2), 2), 3: _pagina(["CONTO ECONOMICO"] + _voci(3), 3)}
+    assert _pagine_racchiuse([1, 4], [], titolo_ce) == ([1, 4], [])
+    senza_numeri = {**base, 2: _pagina(_voci(2), 2), 3: _pagina(["Pagina lasciata in bianco"], 3)}
+    assert _pagine_racchiuse([1, 4], [], senza_numeri) == ([1, 4], [])
+    # una pagina in mezzo gia' dell'altra sezione: il vuoto non e' dello SP
+    tutte = {**base, 2: _pagina(_voci(2), 2), 3: _pagina(_voci(3), 3)}
+    assert _pagine_racchiuse([1, 4], [3], tutte) == ([1, 4], [3])
+    assert _pagine_racchiuse([1, 4], [], tutte) == ([1, 2, 3, 4], [])
+
+
+def test_due_pagine_che_cominciano_con_un_importo_non_hanno_una_testata():
+    from importers.struttura_documento.analisi import _pagine_racchiuse
+    testi = {n: "\n".join(["0", "0"] + _voci(n)) for n in range(1, 4)}
+    assert _pagine_racchiuse([1, 3], [], testi) == ([1, 3], [])
+
+
+def test_la_pagina_prima_dello_sp_col_titolo_e_gli_importi_apre_lo_sp():
+    """845c (cifre inventate): pagina 1 con «Stato Patrimoniale» / «Attivo» e le immobilizzazioni, data dalla
+    vision per nota; lo SP partiva da pagina 2 e la B) non la leggeva nessuno."""
+    from importers.struttura_documento.analisi import _pagine_di_apertura_libere
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: "Bilancio Ditta Esempio\nRettifiche\nImportazione\nStato Patrimoniale\nAttivo\n" + corpo,
+             2: corpo, 3: "Conto economico\n" + corpo}
+    assert _pagine_di_apertura_libere([2], [3], testi) == ([1, 2], [3])
+    # il CE allo stesso modo
+    testi_ce = {1: "STATO PATRIMONIALE\n" + corpo, 2: "Conto economico\n" + corpo, 3: corpo}
+    assert _pagine_di_apertura_libere([1], [3], testi_ce) == ([1], [2, 3])
+
+
+def test_senza_importi_sotto_il_titolo_o_in_una_nota_la_pagina_prima_non_apre_nulla():
+    from importers.struttura_documento.analisi import _pagine_di_apertura_libere
+    corpo = "voce 1.000,00\n" * 6
+    sopra = {1: corpo + "Stato Patrimoniale\nsegue\n", 2: corpo}
+    assert _pagine_di_apertura_libere([2], [], sopra) == ([2], [])
+    nota = {1: "Nota integrativa\nStato Patrimoniale\n" + corpo, 2: corpo}
+    assert _pagine_di_apertura_libere([2], [], nota) == ([2], [])
+    in_prosa = {1: "Lo stato patrimoniale chiude con\n" + corpo, 2: corpo}
+    assert _pagine_di_apertura_libere([2], [], in_prosa) == ([2], [])
+
+
+def test_le_pagine_perse_fra_lo_sp_e_il_ce_le_decidono_i_titoli():
+    """d8e9 (cifre inventate): coda dei debiti, titolo del CE a meta' pagina e prime voci del CE date dalla vision
+    per dettaglio o nota: SP fino a p.2, CE da p.5, le pagine 3-4 non le leggeva nessuno."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: "STATO PATRIMONIALE\n" + corpo, 2: corpo,
+             3: corpo + "CONTO ECONOMICO\nA) Valore della produzione\n" + corpo,
+             4: corpo, 5: corpo + "21) Utile (perdita) dell'esercizio\n4.000,00\n"}
+    assert _pagine_dai_titoli([1, 2], [5], testi) == ([1, 2, 3], [3, 4, 5])
+
+
+def test_analizza_struttura_racchiude_le_pagine_e_tiene_il_dettaglio_al_recupero(tmp_path, monkeypatch):
+    from importers.struttura_documento import analisi as A
+    pagine = [_TESTATA + ["STATO PATRIMONIALE"] + _voci(1), _TESTATA + _voci(2, zeri=True),
+              _TESTATA + _voci(3), _TESTATA + ["TOTALE PASSIVO", "9.000"] + _voci(4),
+              _TESTATA + ["CONTO ECONOMICO"] + _voci(5)]
+    pdf = _pdf_pagine(tmp_path, pagine)
+    mappe = [_mappa(1, "prospetto_sp"), _mappa(2, "nota_o_testo", "elenco_piatto"),
+             _mappa(3, "dettaglio_conti", "elenco_piatto"), _mappa(4, "prospetto_sp"), _mappa(5, "prospetto_ce")]
+    monkeypatch.setattr(A, "mappa_documento", lambda pdf, mappa_pagina_fn=None: [dict(m) for m in mappe])
+    s = A.analizza_struttura(pdf)
+    assert s.pagine_sp == [1, 2, 3, 4] and s.pagine_ce == [5]
+    assert s.pagine_dettaglio_assorbite == [3] and 3 in s.pagine_dettagli()

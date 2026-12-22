@@ -1262,6 +1262,28 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   (`Struttura.pagine_dettaglio_assorbite`, dentro `pagine_dettagli()`) e, solo con `macro_include_dettaglio`,
   anche fra le `pagine_dettaglio` che entrano nella lettura macro di entrambe le sezioni, come prima. Con la pagina
   nello SP, anche `_pagine_di_apertura` vede la pagina dove il CE si apre a metà.
+- **Le pagine in mezzo a una sezione sono della sezione** (`analisi._pagine_racchiuse`, dicembre 2026, giro 2). La
+  vision non classifica le pagine in modo stabile fra due esecuzioni: uno SP di dodici pagine con la stessa testata
+  (le due date in cima a ogni pagina) aveva quattro pagine date per nota e una per dettaglio, e una pagina di soli
+  zeri fermava la catena delle continuazioni (che si ferma comunque dopo due pagine); il CE perdeva due pagine allo
+  stesso modo, e con esse il personale. Ora il testo decide: le pagine fra due pagine della stessa sezione sono di
+  quella sezione se **tutte** ripetono la testata comune alle due pagine che le racchiudono (le prime righe, con la
+  numerazione «Pagina 3 di 19» resa uguale; una riga di soli importi non è testata), non sono già dell'altra
+  sezione, non ne portano il titolo su una riga sua, non nominano la nota integrativa o il rendiconto e non aprono
+  una relazione o un verbale, e hanno numeri di colonna, anche soli zeri. Basta una pagina che non lo fa e il vuoto
+  resta com'è. Una pagina di dettaglio racchiusa così resta al recupero dei dettagli, come quelle assorbite dalla
+  catena (`pagine_dettaglio_assorbite`).
+- **La pagina libera prima di una sezione la apre** (`analisi._pagine_di_apertura_libere`, dicembre 2026, giro 2).
+  `_pagine_di_apertura` guardava solo la pagina prima assegnata all'altra sezione: una pagina 1 con «Stato
+  Patrimoniale» / «Attivo» e le immobilizzazioni, data dalla vision per nota, restava fuori, e la B) non la leggeva
+  nessuno. Ora la pagina subito prima della prima pagina di una sezione, non assegnata a nessuna delle due, apre la
+  sezione quando porta il titolo su una riga sua («Stato patrimoniale», anche «- Attivo»; «Conto economico») con
+  almeno tre importi sotto, e non è una nota né apre un'altra sezione.
+- **Le pagine perse fra lo SP e il CE le decidono i titoli** (`analisi._pagine_dai_titoli`, dicembre 2026, giro 2).
+  Una pagina con importi fra l'ultima pagina dello SP e la prima del CE che nessuna delle due letture vede è una
+  contraddizione col testo come una pagina del CE prima del suo titolo: la coda dei debiti, il titolo del CE a metà
+  pagina e le prime voci del CE, date dalla vision per dettaglio o nota, non le leggeva nessuno. Si ricostruiscono
+  allora le pagine dai titoli, con le regole di sempre.
 
 ## 11. Lettore di righe unico (Fase 1)
 

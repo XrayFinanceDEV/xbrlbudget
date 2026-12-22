@@ -391,7 +391,7 @@ def _classify_sp_attivo(desc_upper: str) -> str:
 # `F.DO AMM.TO`, `F/AMM.`, `FDO AMM`, `FONDO AMMORTAMENTO`, `F.DI AMMOR.TO`...
 # Ancorata a inizio riga perche' i conti di fondo esordiscono sempre con la dicitura.
 _FONDO_AMM_HEAD_RE = re.compile(
-    r"^\s*(?:F\s*[./]\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
+    r"^\s*(?:F\s*[.,/]+\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
     r"AMM(?:ORT\w*|\.?\s*TO|\.?\s*NTO)?\s*[./]?\s*"
 )
 # Forma canonica contro cui e' scritta l'intera tabella `_SP_PASSIVO_RULES`.

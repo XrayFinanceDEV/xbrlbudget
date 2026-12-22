@@ -359,7 +359,7 @@ def _partite_che_si_annullano(serie: _Serie, membri: list[int], inizio: int, i: 
                                 and not r.figli and not r.totale for r in tratto)
 
 
-_NOME_FONDO = re.compile(r"\bf\.?\s*/\s*amm|\bf\.?\s*do\b|\bfondo\b|\bfondi\b|ammortament")
+_NOME_FONDO = re.compile(r"\bf[.,]*\s*/\s*amm|\bf\s*[.,]*\s*do\b|\bfondo\b|\bfondi\b|ammortament")
 
 
 def _costo_e_suo_fondo(serie: _Serie, membri: list[int], valori: list[Decimal]) -> bool:

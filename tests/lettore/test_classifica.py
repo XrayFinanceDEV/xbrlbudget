@@ -407,6 +407,25 @@ def test_fondi_che_sono_debiti_non_sono_contro_conti():
     assert all("sp03.F" in p[k]["enum"] for k in "efghij")     # «rischi su crediti» e' la svalutazione crediti
 
 
+def test_fondo_con_virgola_o_punti_doppi_e_un_contro_conto():
+    # giro4 di dicembre: «F,DO AMM.» e «F..DO AMM.» non erano riconosciuti come fondo, il modello li metteva nel
+    # passivo (nel capitale) e immobilizzazioni e netto restavano gonfiati dello stesso importo, a bilancio quadrato
+    finto = Finto("X")
+    c.classifica_macro([F("a", "F,DO AMM. AUTOCARRI E SIMILI", lato="R"),
+                        F("b", "F..DO AMM. AUTOVETTURE, MOTOCICL", lato="R"),
+                        F("c", "F , DI AMM. ATTREZZATURE", lato="R")],
+                       chiama_json=finto)
+    p = finto.chiamate[0][1]["properties"]
+    assert all("sp03.F" in p[k]["enum"] for k in "abc")
+
+
+def test_testa_del_fondo_con_virgola_o_punti_doppi_si_toglie():
+    from importers.lettore._ereditati import FONDO_AMM_HEAD_RE
+    assert FONDO_AMM_HEAD_RE.sub("", "F,DO AMM. AUTOCARRI", count=1) == "AUTOCARRI"
+    assert FONDO_AMM_HEAD_RE.sub("", "F..DO AMM. AUTOVETTURE", count=1) == "AUTOVETTURE"
+    assert FONDO_AMM_HEAD_RE.sub("", "F.DO AMM.TO IMPIANTI", count=1) == "IMPIANTI"
+
+
 # --- Fase 5, Task 6: la scadenza stampata, completa e anche sui crediti ---
 
 def test_scadenza_stampata_nelle_forme_dei_gestionali():

@@ -542,7 +542,7 @@ def immobilizzazioni_negative(bs: dict) -> list:
 
 # da importers/situazione_contabile_parser.py:_FONDO_AMM_HEAD_RE, main c57e232
 FONDO_AMM_HEAD_RE = re.compile(
-    r"^\s*(?:F\s*[./]\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
+    r"^\s*(?:F\s*[.,/]+\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
     r"AMM(?:ORT\w*|\.?\s*TO|\.?\s*NTO)?\s*[./]?\s*"
 )
 

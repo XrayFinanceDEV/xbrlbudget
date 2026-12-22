@@ -449,7 +449,8 @@ def _sp02_detail_field(desc_upper: str) -> Optional[str]:
         return 'sp02f_immob_in_corso'
     # migliorie su beni di terzi ("MAN. E RIPARAZ. SU BENI DI TERZI", Santini): B.I.7
     if _kw_any(desc_upper, ['PLURIENN', 'IMMATERIAL', 'BENI DI TERZ', 'BENI TERZI', 'MANUT',
-                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']):
+                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']) \
+            or re.search(r'\bIMMAT\b', desc_upper):     # «F/AMM IMMOBILIZZAZIONI IMMAT.» abbreviato
         return 'sp02g_altre_immob_imm'
     return None
 

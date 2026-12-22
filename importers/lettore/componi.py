@@ -298,6 +298,15 @@ def _abbina_fondi(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict
             stessi = [c for c in stessi if classi[c.id].macro == del_modello]
         else:
             macro = max(sorted(per_macro), key=lambda m: per_macro[m])
+        # i cespiti della famiglia possono stare su piu' dettagli (il modello mette «Impianti telefonici» negli
+        # impianti, la famiglia li dice altri beni): il fondo va sul dettaglio che la sua famiglia nomina, se i suoi
+        # cespiti lo contengono. Senza, il fondo restava sull'aggregato e il dettaglio lordo: gerarchia incoerente
+        # su un foglio che quadra
+        nominato = [c for c in stessi if classi[c.id].macro == macro and cat is not None
+                    and _campo_del_cespite(classi[c.id]) == cat.split("_")[0]]
+        if nominato and len({_campo_del_cespite(classi[c.id]) for c in stessi if classi[c.id].macro == macro}) > 1 \
+                and sum((residuo[c.id] for c in nominato), _ZERO) >= fondo.importo:
+            stessi = nominato
         dettagli = {_campo_del_cespite(classi[c.id]) for c in stessi if classi[c.id].macro == macro}
         resta = fondo.importo
         for c in sorted(stessi, key=lambda c: -residuo[c.id]):

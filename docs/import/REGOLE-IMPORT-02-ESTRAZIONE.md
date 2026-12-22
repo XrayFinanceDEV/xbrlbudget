@@ -1536,8 +1536,19 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
    dell'antenato o dal segno D/A (F3-2); su un CE a colonna unica in cui nessuno dei tre decide, dal «totale costi»
    o «totale ricavi» stampato che chiude il blocco, raggiunto risalendo i padri con un legame verificato dalla somma
    (`foglie._verso_dal_totale`, 2026-11-23, budget_1705: un costo con saldo avere stampato fra i ricavi è nella
-   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Su uno
-   schema a colonna unica il lato SP viene dalla
+   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Un legame
+   che vale per il verso è anche la catena di un solo membro dello stesso importo («RICAVI» sotto «TOTALE RICAVI»,
+   `foglie._eco_del_padre`, giro 2 di dicembre 2026): resta un'ipotesi per le somme (R14), come per il percorso di
+   legge (`_Percorsi._eco`). *Se si ignora:* i ricavi stampati dopo i costi restavano senza verso e il pareggio non si
+   verificava. **Le righe di riepilogo non sono foglie** (`foglie._riepiloghi_ripetuti`, stesso giro): una riga fatta
+   delle sole parole di sezione e di risultato, senza codice conto («ATTIVO» in testa a ogni pagina, il quadro
+   «RISULTATO D'ESERCIZIO» in calce con ATTIVO, PASSIVO, COSTI, RICAVI, UTILE STATO PATRIMONIALE, UTILE CONTO
+   ECONOMICO), il cui importo è stampato da un totale del documento o da una riga identica prima, è una ripetizione.
+   Nello SP il nome deve essere un lato («Costi» lì è il costo storico di un cespite), nel CE costi o ricavi; la riga
+   del risultato resta (la tratta chi compone) salvo che, fuori da SP e CE, ripeta una riga identica. «Utile stato
+   patrimoniale» e «Utile conto economico» sono righe del risultato (`_RISULTATO_NUDO`). *Se si ignora:* l'attivo
+   ristampato contato come foglia lo triplicava (`foglie_non_in_pari`), il quadro in calce dava foglie senza sezione e
+   il pareggio non si verificava. Su uno schema a colonna unica il lato SP viene dalla
    sezione di legge dell'antenato o dalla pagina (F3-7). *Se si ignora:* una foglia dell'attivo finita su un campo del
    passivo sposta il pareggio senza che nessuno la veda.
    **L'unica eccezione sono le rettifiche stampate nella colonna opposta** (decisione del proprietario, 2026-11-09:
@@ -1618,7 +1629,11 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
    famiglia sbaglia sulle abbreviazioni («F/AMM.COSTI IMPIANTO» cadrebbe fra gli impianti). Entra solo se la famiglia ha ancora cespite lordo che lo contenga (fondo ≤ cespite, i
    fondi dal più grande); altrimenti resta la classe del modello e si dichiara in `scelte`. *Se si ignora:* fondo e
    cespite su macro diverse spostano massa fra `sp02` e `sp03` senza toccare il totale (budget_395, 1531): nessun
-   cancello la vede.
+   cancello la vede. **Per famiglia, il dettaglio che la famiglia nomina** (giro 2 di dicembre 2026, lotto D): quando i
+   cespiti della famiglia stanno su più dettagli (il modello mette «Impianti telefonici» negli impianti, la famiglia li
+   dice altri beni), il fondo va sul dettaglio della propria famiglia se i suoi cespiti lo contengono. *Se si ignora:*
+   il fondo restava sull'aggregato e il dettaglio lordo, gerarchia di `sp03` incoerente («da rivedere») su un foglio
+   che quadra.
 5-bis. **Regole di testo e di aritmetica dopo il modello** (Task 11). Il modello sceglie la classe, ma alcune
    decisioni le prende il testo stampato o l'aritmetica, sempre dichiarate per id:
    - **Il contesto è il mastro, anche non verificato.** `Foglia.mastri` = `Riga.percorso` (i titoli sopra il conto,
@@ -1651,6 +1666,12 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
      crediti verso clienti), massa spostata fra lati che nessun cancello vede.
    - **Una foglia di SP che il modello chiama risultato** (`sp13`) si tratta come la riga del risultato: lo è solo se
      ne vale l'importo, altrimenti va su `sp12g`. *Se si ignora:* «Utili portati a nuovo» scartato, foglio sbilanciato.
+   - **Il risultato di un esercizio precedente lo decide il nome, prima del modello** (`classifica._da_regola`, fonte
+     `regola`, giro 2 di dicembre 2026, lotto D): una foglia di SP che si dice differenza, utile, perdita o risultato
+     di un esercizio precedente («DIFFERENZA DA ESERCIZIO PRECEDENTE», «Utili esercizi precedenti») è `sp12g` dal
+     passivo e `sp12g.N` (netto in diminuzione) dall'attivo; il voto sui blocchi non la tocca. *Se si ignora:* dall'attivo
+     il nome non dice «perdita», l'enum non offriva il `.N` e la riga restava senza classe: massa non classificata,
+     lettura non adottata.
    - **Lavori in corso su ordinazione in A.3** (`rimanenze_ce.voce_rimanenze`, regola W4): le commesse vanno su `ce03`;
      `natura_rimanenze` resta invariata per i lettori di oggi.
    - **Il fondo segue il cespite anche nel secchio «altri»**: un cespite senza dettaglio somma sul secchio della macro

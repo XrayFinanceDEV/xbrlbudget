@@ -135,6 +135,12 @@ Due trappole codificate:
   RICERCA nei materiali (budget_210).
 - Nella tabella delle regole **`IMMAT` deve precedere `MATER`**, perché "IMMATERIALI" contiene
   la sottostringa "MATER".
+- **Il fondo di famiglia abbreviato va dove va il suo lordo** (giro 2 di dicembre 2026, lotto D):
+  il mastro «IMMOBILIZZAZIONI IMMATERIALI» cade sul dettaglio `sp02g` per la parola `IMMATERIAL`, e il
+  suo fondo stampato «F/AMM IMMOBILIZZAZIONI IMMAT.» deve cadere sullo stesso dettaglio
+  (`_sp02_detail_field`: «IMMAT» a parola intera, mai «IMMATRICOLAZIONE»; la copia in
+  `lettore/_ereditati.py` segue). *Se si ignora:* il fondo si netta sull'aggregato e non sul
+  dettaglio, che resta lordo: gerarchia di `sp02` incoerente e «da rivedere» su un foglio che quadra.
 
 ### Fondo svalutazione: quando si netta e quando no
 
@@ -618,6 +624,16 @@ Ora quell'importo finisce in `sp12` (utili/perdite portati a nuovo). Tre vincoli
 Le righe si raggruppano per posizione fisica, perché didascalia e importo stanno su due linee di
 base diverse (~2 pt). Il tutto resta dietro entrambi i cancelli di auto-validazione, quindi non può
 applicare valori sbagliati a un file che già quadra. Test: `tests/test_prior_result_in_pn.py`.
+
+**Il dettaglio `sp12g` non lascia la famiglia a metà** (giro 2 di dicembre 2026, lotto D). Il
+best-effort a sezioni contrapposte scrive le riserve sul solo aggregato `sp12`; il risultato
+precedente va anche nel dettaglio `sp12g` (`_prenota_risultato_precedente`, per le tre vie: footer,
+risultato ricostruito, conto di risultato dentro il totale passività). Prima le riserve sospese vanno
+nel secchio convenzionale `sp12e` (`iv_cee_hierarchy.residual_bucket`), la stessa allocazione che la
+chiusura dei residui (`residual_finalization`) farebbe con l'aggregato positivo. *Se si ignora:* una
+perdita pregressa che porta `sp12` sotto zero lascia una famiglia negativa a dettaglio parziale, che
+la chiusura dei residui per regola non alloca: gerarchia incoerente, «da rivedere», su un foglio che
+quadra. Test: `tests/test_utile_anno_prima_fra_i_conti.py`.
 
 ## 8. I quindici divieti
 

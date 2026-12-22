@@ -31,6 +31,25 @@ from importers.situazione_contabile.classificatori import (
 logger = logging.getLogger("importers.situazione_contabile_parser")
 
 
+def _prenota_risultato_precedente(bs: Dict[str, Decimal], importo: Decimal) -> None:
+    """Il risultato di un esercizio precedente va in sp12 e nel suo dettaglio sp12g. Le riserve lette fin qui stanno
+    sul solo aggregato: scrivere sp12g accanto a loro lascia una famiglia a dettaglio parziale, che la chiusura dei
+    residui chiude nel secchio convenzionale (sp12e) se l'aggregato resta positivo, ma non se il risultato precedente
+    lo porta sotto zero (gerarchia incoerente, «da rivedere», su un bilancio che quadra). Le riserve non dettagliate
+    vanno quindi nel secchio convenzionale prima, con la stessa regola della chiusura dei residui: con l'aggregato
+    positivo il risultato non cambia, con quello negativo la famiglia resta coerente."""
+    from importers.iv_cee_hierarchy import detail_fields, residual_bucket
+
+    zero = Decimal('0')
+    dettagli = detail_fields('sp12_riserve')
+    sospese = bs.get('sp12', zero) - sum((bs.get(k, zero) for k in dettagli), zero)
+    if sospese > zero:
+        secchio = residual_bucket('sp12_riserve', Decimal('1'))
+        bs[secchio] = bs.get(secchio, zero) + sospese
+    bs['sp12'] = bs.get('sp12', zero) + importo
+    bs['sp12g_utili_perdite_portati'] = bs.get('sp12g_utili_perdite_portati', zero) + importo
+
+
 def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal], Dict[str, Decimal]]:
     """Best-effort extraction of a 2-column contrapposte trial balance.
 
@@ -447,8 +466,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
         prior_footer -= _hier_prior_result(below, -1e9, split)
         prior_caption_senza_importo |= _hier_prior_caption_senza_importo(below)
     if prior_footer:
-        add(bs, 'sp12', prior_footer)
-        add(bs, 'sp12g_utili_perdite_portati', prior_footer)
+        _prenota_risultato_precedente(bs, prior_footer)
         bs['_prior_result_footer'] = prior_footer
         logger.info(f"contrapposte: risultato esercizi precedenti {prior_footer} "
                     "sotto i totali -> sp12g, tolto dalla differenza dei totali")
@@ -483,8 +501,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
             and ce_control_result is not None
             and abs(total_gap - ce_control_result) > Decimal('0.05')):
         ricostruito = total_gap - ce_control_result
-        add(bs, 'sp12', ricostruito)
-        add(bs, 'sp12g_utili_perdite_portati', ricostruito)
+        _prenota_risultato_precedente(bs, ricostruito)
         bs['_prior_result_footer'] = ricostruito
         bs['_prior_result_ricostruito'] = ricostruito
         prior_footer = ricostruito
@@ -559,8 +576,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
             chiude = [b for b in prior_candidates if abs(res_p - b) <= Decimal('0.05')]
             if chiude:
                 b = chiude[0]
-                add(bs, 'sp12', b)
-                add(bs, 'sp12g_utili_perdite_portati', b)
+                _prenota_risultato_precedente(bs, b)
                 bs['_prior_result_booked'] = b
                 pas_sum += b
                 res_p = iv_total - pas_sum

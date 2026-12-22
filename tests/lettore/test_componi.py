@@ -383,6 +383,19 @@ def test_fondo_per_famiglia_resta_nella_macro_del_modello_se_ci_sta():
     assert k.sbilancio == 0
 
 
+def test_fondo_per_famiglia_sul_dettaglio_che_la_famiglia_nomina():
+    # Giro di dicembre 2026 (cifre inventate): i cespiti della famiglia «altri beni» stanno su due dettagli (il
+    # modello mette «Impianti telefonici» negli impianti). Il fondo, che non nomina un cespite (una sigla storpiata),
+    # va sul dettaglio della sua famiglia che lo contiene, non sull'aggregato: col fondo sull'aggregato il dettaglio
+    # restava lordo e la gerarchia di sp03 non tornava su un foglio che quadra.
+    foglie = [F("m", 500, etichetta="Macchine ufficio elettroniche"), F("t", 800, etichetta="Impianti telefonici"),
+              F("f", 300, "R", etichetta="Fondo amm.to macc.uff. eltr."), F("d", 1000, "R", etichetta="Debiti")]
+    classi = {"m": C("sp03", "sp03d"), "t": C("sp03", "sp03b"), "f": R("sp03", "SPA.B.II.F"), "d": C("sp16")}
+    k = componi(foglie, classi, [])
+    assert k.bs["sp03d_altri_beni"] == D(200) and k.bs["sp03b_impianti_macchinari"] == D(800)
+    assert k.bs["sp03_immob_materiali"] == D(1000) and k.sbilancio == 0
+
+
 def test_un_solo_risultato_del_periodo_anche_se_due_righe_stanno_nella_soglia():
     # la soglia di adozione (0,1% dell'attivo: 1.000 qui) e' piu' larga della distanza fra l'utile dell'esercizio
     # (400) e gli utili portati a nuovo (600) che il modello manda anch'essi su sp13: il risultato del periodo e' la

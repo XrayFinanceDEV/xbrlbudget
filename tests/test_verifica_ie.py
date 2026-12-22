@@ -195,3 +195,7 @@ def test_fondi_con_la_categoria_abbreviata_si_nettano_dalla_loro_sotto_voce():
     assert _sp02_detail_field("F.DO AMM.TO DIRITTI UTILIZZO") == "sp02c_brevetti"
     assert _sp02_detail_field("MAN. E RIPARAZ. SU BENI DI TERZI") == "sp02g_altre_immob_imm"
     assert _sp02_detail_field("F/AMM. LAV. STR. SU BENI DI TERZ") == "sp02g_altre_immob_imm"
+    # giro di dicembre 2026: il fondo della famiglia abbreviato («IMMAT.») va dove va il suo lordo
+    # («IMMOBILIZZAZIONI IMMATERIALI» -> sp02g), altrimenti il dettaglio restava lordo e la gerarchia non tornava
+    assert _sp02_detail_field("F/AMM IMMOBILIZZAZIONI IMMAT.") == "sp02g_altre_immob_imm"
+    assert _sp02_detail_field("SPESE IMMATRICOLAZIONE") is None

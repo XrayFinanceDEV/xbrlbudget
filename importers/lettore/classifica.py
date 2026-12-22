@@ -469,13 +469,16 @@ def classifica_dettagli(foglie: list[Foglia], classi: dict[str, Classe], *, chia
 # nell'altra): la scadenza la decide il testo, non lui.
 # «ESERC.» abbreviato e «L'ESERC. SU» troncato dalla colonna (budget_700, P1.1 di OMNI): «OLTRE ESERC. SUCC.» era muto
 # «MUTUO IPOT.123 ES.OLTRE ES» (1705): «ES» in coda e' l'esercizio, troncato
-_PERIODO = r"(?:I\s*)?(?:12\s*M|L\W?\s*(?:ANNO|ESERC)|ES(?:ERC(?:IZIO)?)?\.?\s*SUCC|ESERC(?:IZIO)?\b|ES\W*$)"
+# «(ENTRO 12», «OLTRE L'ESER», «OLTRE 1»: il resto e' sulla riga sotto o lo ha tagliato la colonna; «OLTRE ES.SUC»,
+# «OLTRE L'ES. SUCC.»; «OLTRE IL B.T.» e' il lungo termine dei prospetti riclassificati (90abdc4c, dicembre 2026)
+_PERIODO = (r"(?:I\s*)?(?:12(?![.,]?\d|\s*%)|1\W*$|DODICI\s+M|L\W?\s*(?:ANNO|ESER|ES\b)"
+            r"|ES(?:ERC(?:IZIO)?)?\.?\s*SUCC|ES(?:ER(?:C(?:IZIO)?)?)?\b|IL\s+B(?:REVE\b|\.?\s*T\b))")
 # «(OE)»/«(EE)»: le sigle «oltre/entro l'esercizio» dei gestionali, come le legge `detail_enrichment._ledger_maturity`
 # Fase 5, Task 6: anche «TERMIN» troncato dalla colonna, «MEDIO LUNGO» senza barra, «>12 mesi» / «<12 mesi»
 _OLTRE = re.compile(rf"\bOLTRE\s*{_PERIODO}|\bLUNGO\s+TERMIN|\bM(?:EDIO)?\s*/\s*L(?:UNGO)?\b|\bA\s+LUNGO\b"
                     r"|\bMEDIO\W*LUNGO\b|>\s*(?:I\s*)?12\b|\(OE[)\s-]|\bOLTRE\W*$")
 # «OLTRE»/«ENTRO» come ultima parola: il resto lo ha tagliato la colonna («BANCA ALFA FINANZ.N.12345678 OLTRE»)
-_ENTRO = re.compile(rf"\bENTRO\s*{_PERIODO}|\bBREVE\s+TERMIN|\bA\s+BREVE\b|<\s*(?:I\s*)?12\b|\(EE[)\s-]|\bENTRO\W*$")
+_ENTRO = re.compile(rf"\bENTRO\s*{_PERIODO}|(?<!OLTRE IL )\bBREVE\s+TERMIN|\bA\s+BREVE\b|<\s*(?:I\s*)?12\b|\(EE[)\s-]|\bENTRO\W*$")
 # interessi maturati in un mastro «medio/lungo» sono dovuti entro l'anno (proprietario, P3 del 2026-11-04)
 _INTERESSI = re.compile(r"\bINTERESS|\bRATEI\b")
 

@@ -5,6 +5,7 @@
 - il conto economico a blocchi «Costi … Totale Costi», «Ricavi … Totale Ricavi»;
 - lo schema all'euro sopra i conti al centesimo: valgono i conti;
 - i conti del netto e dei fondi rischi che il nome smentisce."""
+import pytest
 from decimal import Decimal as D
 
 from importers.lettore import leggi_importo
@@ -269,3 +270,14 @@ def test_il_fondo_svalutazione_magazzino_rettifica_le_rimanenze():
     comp = componi(foglie, {"m": Classe("sp05", "sp05a", "modello"), "f": _da_regola(foglie[1]),
                             "c": Classe("sp11", None, "modello")}, [])
     assert comp.bs["sp05a_materie_prime"] == D("40.00") and comp.bs["sp05_rimanenze"] == D("40.00")
+
+
+@pytest.mark.parametrize("testo, attesa", [
+    ("Debiti oltre il b.t.", "O"), ("Debiti oltre il breve termine", "O"), ("DEBITI OLTRE L'ES. SUCC.", "O"),
+    ("Debiti v/soci oltre es.suc", "O"), ("esigibili oltre l'eser", "O"), ("FINANZIAMENTI DEI SOCI (OLTRE 12", "O"),
+    ("MUTUO CHIROGRAFARIO OLTRE 1", "O"), ("CREDITI D'IMPOSTA (ENTRO 12", "E"), ("Debiti per addizionali entro es.", "E"),
+    ("Debiti a breve termine", "E"), ("RICAVI OLTRE IL 10%", None), ("OLTRE 12.000 EURO", None),
+    ("Commissioni oltre 12%", None), ("RICAVI OLTRE IL PAREGGIO", None), ("OLTRE ESPOSIZIONE", None)])
+def test_scadenza_stampata_abbreviata_o_troncata(testo, attesa):
+    from importers.lettore.classifica import scadenza_stampata
+    assert scadenza_stampata(testo) == attesa

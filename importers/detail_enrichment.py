@@ -766,6 +766,12 @@ _DEBITI_FINANZIARI = ("sp16a_debiti_banche_breve", "sp16b_debiti_altri_finanz_br
                       "sp17b_debiti_altri_finanz_lungo", "sp17c_debiti_obbligazioni_lungo")
 
 
+# Il modello propone anche righe della testata di pagina: un numero di Registro Imprese letto fra i debiti tributari
+# faceva sembrare positiva una famiglia stampata col segno avere, e i debiti restavano negativi (0d16c7d9, dicembre 2026).
+_ANAGRAFICA = re.compile(r"\bREGISTRO\s+(?:DELLE\s+)?IMPRESE\b|\bR\.\s?E\.\s?A\b|\bN(?:UMERO|\.)?\s*REA\b"
+                         r"|\bP(?:ARTITA|\.)\s*IVA\s*(?:N\S*\s*)?:?\s*(?:IT)?\d{11}\b|\bCOD(?:ICE|\.)\s*FISC")
+
+
 def apply_details(bs: dict, proposals: list[DetailProposal], rows: list[SourceRow],
                   *, _maturity_neutral: bool = False) -> tuple[dict, dict]:
     """Pure conservative reducer. Every original aggregate stays byte-for-byte.
@@ -813,6 +819,8 @@ def apply_details(bs: dict, proposals: list[DetailProposal], rows: list[SourceRo
             reason = None
             if item.field not in fields or row is None or item.column >= len(row.amounts):
                 reason = "campo o cella non valido"
+            elif _ANAGRAFICA.search(row.text.upper()):
+                reason = "riga anagrafica: il numero non e' un importo"
             elif aggregate in _CREDIT_MATURITIES and not _credit_source_allowed(row, rows):
                 reason = "fonte estranea ai crediti dell'attivo circolante"
             elif row.kinds and not _eligible(row.kinds[item.column], aggregate, proposals[0].period, item.field):
@@ -879,6 +887,9 @@ def apply_details(bs: dict, proposals: list[DetailProposal], rows: list[SourceRo
                     reason = "dettaglio del contenitore superiore al disponibile"
             elif existing[field] != 0 and existing[field] != value:
                 reason = "conflitto con dettaglio iniziale specifico"
+            elif field in _DEBITI_FINANZIARI and value < 0:
+                # un debito finanziario negativo sposta la PFN del doppio, e il foglio quadra lo stesso
+                reason = "debito finanziario negativo"
             elif value - merged[field] > ZERO and value - merged[field] > merged[bucket]:
                 reason = "dettaglio superiore al residuo disponibile"
             else:

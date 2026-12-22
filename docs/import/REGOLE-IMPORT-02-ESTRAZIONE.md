@@ -808,6 +808,9 @@ stampati. Decide quale dei due modi seguenti usare.
     chiedeva il suffisso solo per le voci senza numero arabo, e budget_597, 664, 289 e 297
     salvavano a breve debiti che il documento dichiarava oltre l'esercizio: il foglio quadrava,
     CCN e current ratio no.
+    Valgono come prova anche le forme abbreviate o tagliate dalla colonna (`classifica.scadenza_stampata`, 2026-12-22):
+    «oltre l'es. succ.», «(OLTRE ES.SUC.)», «(oltre 12» col «mesi» sulla riga sotto, e «oltre il b.t.» dei prospetti
+    riclassificati. Una prova stampata che il codice non riconosce manda a breve un debito che il documento dà a lungo.
     Nella lettura «a conti» dal 2026-12-22 lo controlla il codice (`conti.debiti_a_breve_senza_prova`): un debito che il modello mette
     oltre l'esercizio ci resta solo se lo dicono il conto o i suoi mastri; se dicono «entro», o se nessuna riga del
     documento dice «oltre», va a breve e si dichiara in `diag["debiti_a_breve"]`.
@@ -1919,6 +1922,11 @@ confronta le foglie documento per documento):
   fra i fondi rischi: 1531); `ce18`/`ce19` escono dalle classi ammesse (D6); ogni riga
   porta anche il codice del conto, e la cache distingue due conti con lo stesso nome e codici diversi. Decisione del
   proprietario (2026-11-11): niente correzioni a parole chiave, la voce la sceglie il modello;
+- **I dettagli proposti dal modello: due rifiuti** (`detail_enrichment.apply_details`, 2026-12-22). Il segno di una
+  famiglia di debiti stampata col segno avere si decide sulla somma delle righe proposte. Una riga della testata di
+  pagina (Registro Imprese, R.E.A., partita IVA) letta come importo ribaltava quella somma: i debiti restavano negativi,
+  con «altri debiti» gonfiati, e il foglio usciva verificato. Le righe anagrafiche si scartano prima; e un debito
+  finanziario (`sp16a/b/c`, `sp17a/b/c`) negativo non si applica mai, resta nel contenitore.
 - **Le regole che decide il codice, dopo il modello** (`classifica.py`, 2026-12-22). Quattro regole non bastano
   nelle istruzioni, perché **il modello non è stabile**: con le stesse domande, parola per parola, e temperatura zero, due
   giri dello stesso giorno danno a qualche conto una voce diversa. I totali quadrano comunque, quindi nessun controllo lo

@@ -144,6 +144,23 @@ def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None) -> 
 # Nome pubblico del cancello di adozione: lo usa anche il percorso del lettore (importers/lettore/percorso.py).
 esito = _esito
 
+
+def _precedente_con_tappo(nome: str, esito: dict) -> None:
+    """L'anno precedente di un lettore che riproduce i totali stampati colonna per colonna (reso XBRL, schema
+    di legge generico) passa dalla stessa verifica dell'anno corrente: uno scarto entro il tappo (10 euro,
+    arrotondamenti del documento) si chiude dichiarato (``tappo_precedente``), come per l'anno corrente.
+    Prima l'anno precedente si salvava squadrato di pochi euro senza avviso (dicembre 2026). Oltre il
+    tappo nulla cambia: la lettura resta quella del lettore."""
+    if not esito.get("prior_bs") or not esito.get("prior_ce"):
+        return
+    prova = _esito(nome, esito["prior_bs"], esito["prior_ce"], None)
+    if prova.get("adottato") and prova.get("esito") == "tappo" and prova.get("tappo"):
+        esito["prior_bs"], esito["prior_ce"] = dict(prova["bs"]), prova["ce"]
+        esito["prior_bs"]["_plug_residual"] = (Decimal(esito["prior_bs"].get("_plug_residual", 0) or 0)
+                                               + Decimal(prova["tappo"].get("importo", 0) or 0))
+        esito["tappo_precedente"] = prova["tappo"]
+
+
 def _prova_xbrl_reso(file_path: str) -> dict | None:
     """Il PDF reso da un XBRL depositato (Task 25): tassonomia nel piede di pagina, prospetti come
     elenco di righe, totali stampati che il lettore deve riprodurre al centesimo
@@ -168,6 +185,7 @@ def _prova_xbrl_reso(file_path: str) -> dict | None:
     if esito["adottato"] and candidato["prior_bs"] is not None:
         esito["prior_bs"] = _adatta(candidato["prior_bs"])
         esito["prior_ce"] = _adatta(candidato["prior_ce"])
+        _precedente_con_tappo("xbrl_reso_parser", esito)
     esito["prior_stato"] = candidato["prior_stato"]
     if len(candidato["anni"]) > 1:
         esito["anno_precedente"] = candidato["anni"][1]
@@ -433,6 +451,7 @@ def _prova_schema_generico(file_path: str) -> dict | None:
     if esito["adottato"] and candidato.get("prior_bs") is not None:
         esito["prior_bs"] = _adatta(candidato["prior_bs"])
         esito["prior_ce"] = _adatta(candidato["prior_ce"])
+        _precedente_con_tappo("schema_legge_generico", esito)
     if len(candidato.get("anni") or []) > 1:
         esito["anno_precedente"] = candidato["anni"][1]
     if candidato.get("prior_rifiuto"):

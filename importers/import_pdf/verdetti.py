@@ -107,8 +107,8 @@ _NOMI_TAPPO = {'sp16g_altri_debiti_breve': 'altri debiti entro 12 mesi (sp16g)',
 def _avvisi_tappo_snello(report: dict) -> list[str]:
     """Un tappo (scarto entro la soglia, chiuso su un campo di ripiego) si dice sempre all'utente: lo stato
     «da rivedere» che ne segue non deve restare senza motivo."""
-    if (report or {}).get('esito') != 'tappo':
-        return []
+    # Ogni tappo applicato porta campo e importo (``verifica.tappa``), anche sull'anno precedente quando
+    # l'anno corrente e' «ok»: si guarda il tappo, non l'esito dell'anno corrente.
     _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
     avvisi = []
     for anno, t in ((report.get('tappo') or {}).items()):

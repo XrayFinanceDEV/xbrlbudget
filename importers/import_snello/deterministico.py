@@ -510,6 +510,9 @@ def _prova_schema_generico(file_path: str) -> dict | None:
         return {"adottato": False, "parser": "schema_legge_generico", "esito": "oltre_soglia",
                 "rifiuto": candidato["rifiuto"]}
     esito = _esito("schema_legge_generico", candidato["bs"], candidato["ce"], candidato["stampati"])
+    esito["avvisi"] = list(candidato.get("avvisi") or [])
+    esito["conti_sospetti"] = list(candidato.get("conti_sospetti") or [])
+    esito["da_rivedere"] = list(candidato.get("da_rivedere") or [])
     esito["ignoti"] = candidato.get("ignoti")
     esito["prior_stato"] = candidato.get("prior_stato")
     if esito["adottato"] and candidato.get("prior_bs") is not None:

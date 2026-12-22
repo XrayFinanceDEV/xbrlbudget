@@ -14,6 +14,7 @@ from importers.import_snello.risultato import (control_caption, has_account_code
                                                sign_by_caption)
 from importers.import_snello.verifica import misura, soglia
 from importers.iv_cee_hierarchy import detail_fields
+from importers.lettore.sospetti import Conto, conti_sospetti
 from importers.lettore.tavola import campo_di_legge, campo_imposte_anticipate_oltre
 from importers.rimanenze_ce import e_conto_rimanenze, natura_rimanenze
 
@@ -853,6 +854,9 @@ def da_foglie(foglie):
             importi[codice] += -v if contro else v
     if pregresso:
         importi["sp12g"] += pregresso.quantize(_C)
+    diag["conti_sospetti"] = conti_sospetti(
+        Conto(f.id, f.testo or "", (), codice, abs(f.valore))
+        for fam in ("att", "pas") for f, codice, _t in per_famiglia.get(fam, ()) if not e_fondo(f.percorso))
     diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
     diag["immobilizzazioni_negative"] = _immobilizzazioni_negative(bs)

@@ -12,6 +12,7 @@ import re
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from functools import cached_property
 
 import fitz
@@ -752,6 +753,69 @@ def leggi_pdf(file_path: str) -> Documento:
 _FORME_MENO_DA_VERIFICARE = frozenset({"meno-staccato", "meno-colonna"})
 
 
+_MIN_RIGHE_LIVELLO = 5          # righe con l'importo in ciascuna delle due colonne
+_MIN_MASTRI_PROVATI = 3         # mastri che i loro conti, nell'altra colonna, rifanno al centesimo
+
+
+def _unisci_colonne_rientrate(righe: list[Riga], colonne: list[Colonna], avvisi: list[str]) -> None:
+    """Un gestionale stampa la riga del conto rientrata tutta intera, importo compreso: i conti a 34 pt con l'importo
+    che finisce a 390, i loro mastri a 13 pt con l'importo che finisce a 416 (PDF ba03f444). Le due «colonne» sono una
+    sola stampata a due rientri, non due esercizi ne' il dare e l'avere, e fra le due il lettore non sapeva scegliere.
+    Diventano una quando lo provano insieme:
+    - nessuna delle due ha una data o un ruolo di testata, e nessuna riga porta un importo in entrambe;
+    - il rientro della riga dice da solo la colonna: ogni riga dei conti comincia piu' a destra di ogni riga dei
+      mastri. In due colonne dare/avere lo stesso rientro sta in tutte e due;
+    - i conti rifanno i mastri: almeno `_MIN_MASTRI_PROVATI` mastri sono la somma esatta dei conti che li seguono
+      fino al mastro dopo, e sono la maggioranza di quelli che hanno conti sotto.
+    I conti passano nella colonna dei mastri; quale riga e' il totale lo decide poi `marca_totali`, come sempre."""
+    per_lato: dict[str, list[Colonna]] = {}
+    for c in colonne:
+        if c.ruolo in ("esercizio", "saldo", "ignoto"):
+            per_lato.setdefault(c.lato, []).append(c)
+    for lato, coppia in per_lato.items():
+        if len(coppia) != 2 or any(c.ruolo != "esercizio" or c.fine is not None for c in coppia):
+            continue
+        del_lato = [r for r in righe if r.lato == lato and r.parte == "prospetto"]
+        for mastri, conti in (coppia, coppia[::-1]):
+            if _colonna_dei_conti_rientrati(del_lato, mastri.indice, conti.indice):
+                for r in del_lato:
+                    if conti.indice in r.celle:
+                        r.celle[mastri.indice] = r.celle.pop(conti.indice)
+                conti.ruolo, conti.gemella_di = "gemella", mastri.indice
+                mastri.corrente = not any(c.corrente and c.lato == lato for c in colonne)
+                avvisi.append(f"colonne {conti.indice + 1} e {mastri.indice + 1} unite: la stessa colonna stampata al "
+                              "rientro dei conti e a quello dei mastri")
+                break
+
+
+def _colonna_dei_conti_rientrati(righe: list[Riga], m: int, f: int) -> bool:
+    if any(m in r.celle and f in r.celle for r in righe):
+        return False
+    # il totale del lato e le righe senza codice ne' rientro proprio non dicono un livello
+    x_mastri = [r.x for r in righe if m in r.celle and r.codice and r.x is not None]
+    x_conti = [r.x for r in righe if f in r.celle and r.codice and r.x is not None]
+    if min(len(x_mastri), len(x_conti)) < _MIN_RIGHE_LIVELLO or min(x_conti) <= max(x_mastri) + _TOL_RIENTRO_LIVELLO:
+        return False
+    if len(x_conti) != sum(1 for r in righe if f in r.celle):
+        return False
+    provati = con_conti = 0
+    mastro, somma, quanti = None, Decimal(0), 0
+    for r in [*righe, None]:
+        if r is None or m in r.celle:
+            if mastro is not None and quanti:
+                con_conti += 1
+                provati += somma == mastro
+            if r is not None:
+                mastro, somma, quanti = r.celle[m].valore, Decimal(0), 0
+        elif f in r.celle:
+            somma += r.celle[f].valore
+            quanti += r.celle[f].valore != 0
+    return provati >= _MIN_MASTRI_PROVATI and 2 * provati > con_conti
+
+
+_TOL_RIENTRO_LIVELLO = 5.0
+
+
 def _leggi_righe(pagine, stampati, profilo: Profilo) -> Documento:
     avvisi: list[str] = []
     if not profilo.colonne:
@@ -780,6 +844,7 @@ def _leggi_righe(pagine, stampati, profilo: Profilo) -> Documento:
                                   intestazione=not p.celle and bool(p.etichetta) and not p.conto,
                                   parte=p.parte, tabella=p.tabella,
                                   x=p.x_testo, x_etichetta=p.x_etichetta if p.codice else None))
+    _unisci_colonne_rientrate(righe_doc, profilo.colonne, avvisi)
     doc = Documento(righe_doc, profilo.colonne, profilo.contrapposto, avvisi, profilo)
     # la parentela si decide sulle righe finite, dopo ogni passata che le compone (ruling R2)
     marca_totali(doc)

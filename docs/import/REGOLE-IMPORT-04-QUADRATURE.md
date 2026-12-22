@@ -413,7 +413,20 @@ due, si adotta squadrata con `causa: documento_sbilanciato` e l'avviso dei due r
 
 **Un totale attivo stampato negativo** (2026-11-23, budget_1810) è rifiutato come prima, ma col suo motivo:
 «il totale attivo stampato è negativo … la colonna letta non è uno stato patrimoniale»
-(`_totale_attivo_stampato_negativo`). Serve solo a dire il motivo giusto, non cambia mai un esito.
+(`_totale_attivo_stampato_negativo`). Serve solo a dire il motivo giusto, non cambia mai un esito. Fa eccezione dal
+2026-12-22 lo schema di legge in cui **ogni** controllo chiude al centesimo: si importa coi saldi invertiti passati
+all'altro lato, `review_required` e con l'avviso «TOTALE ATTIVO NEGATIVO NEL DOCUMENTO» (REGOLE-IMPORT-02 §10).
+
+**Uno sbilancio, un avviso** (`verdetti.unifica_avvisi_sbilancio`, 2026-12-22). Quando i totali stampati non quadrano da
+soli, lo stesso scarto arrivava all'utente tre volte: dall'importatore, dalla quadratura e dal confronto coi totali
+stampati. Resta la frase «il documento non quadra da solo», che dice di chi è lo sbilancio e cita i numeri; le righe
+della quadratura cadono solo se la loro differenza è già scritta lì. Senza quella frase non si toglie nulla.
+
+**I totali stampati che i conti non raggiungono** (`verdetti.avviso_totali_non_raggiunti`, 2026-12-22, «TOTALI STAMPATI
+NON RAGGIUNTI»). Un elenco a cui mancano righe usciva con la sola somma degli scarti, e chi correggeva non sapeva dove
+cercare. L'avviso dice quale lato manca e di quanto: per lo SP quando un lato solo manca il suo totale e l'altro lo rifà;
+per il CE quando costi e ricavi stampati danno il risultato stampato, e le voci lette un altro. Costi uguali ai ricavi
+sono i totali a pareggio e non dicono nulla. È diagnosi: nessun importo cambia, né lo stato.
 
 **Che cosa riceve l'utente quando un PDF si rifiuta** (2026-11-19, richiesta del proprietario:
 l'utente deve accorgersi del rifiuto e caricare il PDF giusto). `/import/pdf` e `/import/pdf-ocr`
@@ -428,7 +441,9 @@ Import della pratica (`app/pratica/page.tsx`, che legge il corpo con `rifiutoDaE
 `frontend/lib/import-rifiuto.ts`) lascia un riquadro «Il file non è stato importato» con «Che cosa
 caricare» finché non si sceglie un altro file o non si rilancia l'import. Prima il motivo passava
 in un toast di pochi secondi e non diceva mai che cosa caricare. La pagina autonoma `/import` non
-ha il riquadro.
+ha il riquadro. Quando l'OCR principale non ha risposto il corpo porta anche `avviso_ocr`, e dal 2026-12-22 l'interfaccia
+lo mostra accanto al motivo, qui e nell'import dell'anno di riferimento: un file rifiutato per questo si ricarica, non si
+cambia.
 
 **Dove si legge.** Nel `validation_report["import_snello"]` del foglio: `misura` porta lo scarto
 SP/CE misurato prima del tappo (per esercizio: `corrente` e, in modo `"legge"`, `precedente`),
@@ -619,6 +634,13 @@ risultato, ed è dichiarato in `diagnostica["passivo_stampato_senza_risultato"]`
 che il percorso del modello ripiega con `verifica._fold_utile_in_passivo`; senza, il blocco `passivo` valeva
 esattamente l'utile e il documento, letto al centesimo, non si adottava.
 
+**Lo schema all'euro sopra i conti al centesimo** (`componi._senza_arrotondamenti`, 2026-12-22). Se il risultato
+stampato è intero e i conti, tolte le righe con cui lo schema chiude i propri arrotondamenti (una riserva intera fino a
+10 € senza conto fra le altre riserve, la «differenza di arrotondamento all'EURO»), danno attivo = passivo + utile del CE
+al centesimo, valgono i conti: nessuna chiusura, e il risultato è quello coi centesimi. Le righe tolte si dichiarano in
+`scelte`. *Se si ignora:* voci all'euro e conti al centesimo composti insieme lasciavano uno sbilancio di pochi euro che
+il documento non ha, e il tappo lo mandava «da rivedere».
+
 **La massa non classificata si dichiara**, non si copre: `_unclassified_mass` è il valore assoluto delle foglie
 senza macro, sempre presente anche a zero (a valle una chiave assente vale zero). Il cancello respinge un
 documento con troppa massa non classificata.
@@ -653,3 +675,25 @@ Diagnostica in `report["diag"]["rimanenze_stampate"]` (`corrente`, `precedente`)
 `stato` = `non_stampato` | `coerente` | `riportate_da_sp08` (con `spostato`) | `incoerente`, più `totale_stampato` e
 `letto`. All'utente arrivano gli avvisi «RIMANENZE RIPORTATE IN C.I» e «RIMANENZE DA VERIFICARE»
 (`import_pdf/verdetti._avvisi_fondi_snello`). Test: `tests/test_snello_rimanenze_stampate.py`.
+
+## 16. Un conto che il nome smentisce non è «verificato» (2026-12-22)
+
+I controlli dei capitoli precedenti guardano le somme. Un fondo ammortamento scritto in un modo che le regole non
+riconoscono («F,DO AMM.») e letto come riserva le lascia tutte identiche ai totali stampati: attivo e passivo sono
+gonfiati dello stesso importo e il bilancio usciva `verified`. Un caso si era trovato solo confrontando due giri.
+
+`importers/lettore/sospetti.py` guarda i conti finiti nel patrimonio netto (`sp11`, `sp12`) o fra i fondi per rischi
+(`sp14`) e nomina quelli che si contraddicono, con due prove:
+- il nome, o per il netto anche il mastro, dice un fondo ammortamento o svalutazione, comunque scritto (non un fondo
+  svalutazione crediti né una riserva);
+- il nome non dice nulla del patrimonio netto e ripete quello di un'immobilizzazione dell'attivo almeno altrettanto grande.
+
+**Non sposta nulla.** I conti vanno in `diag["conti_sospetti"]` e nell'avviso «CONTI DA CONTROLLARE NEL PASSIVO» con nome
+e importo; il bilancio esce `review_required` e non alimenta il previsionale finché l'utente non lo corregge in
+Rettifiche. Un conto senza una prova non si nomina: «non lo so» non è un sospetto. Quando il documento porta
+anche l'anno precedente, i conti sono gli stessi: anche quell'anno esce `review_required`, con lo stesso avviso.
+
+Vale per il percorso del lettore, per la lettura a conti del modello e per lo schema di legge generico (i conti stampati
+dal gestionale sotto «B) Fondi per rischi e oneri», `_fondi_ammortamento_fra_i_rischi`). **Non** per
+`situazione_contabile_parser`, che non espone i singoli conti. Test: `tests/lettore/test_sospesi_dicembre.py`,
+`tests/test_sospesi_dicembre.py`.

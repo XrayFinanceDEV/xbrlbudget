@@ -513,7 +513,9 @@ def check_quadratura(bs: Dict[str, Decimal], ce: Optional[Dict[str, Decimal]] = 
     # Estrazione vuota/nulla: un bilancio reale non ha mai attivo == 0. Senza questo
     # controllo att==pas==0 darebbe sbilancio 0 → "quadra" (falso positivo che nasconde
     # le estrazioni vuote dei parser C — es. AITEC PROVVISORIO). Un vuoto NON quadra.
-    is_empty = att <= tol and pas <= tol
+    # Vuoto = zero, non «sotto lo zero»: un documento che stampa un totale attivo negativo (banche passive e crediti a
+    # saldo avere) e' stato letto, e chiamarlo vuoto dava all'utente un motivo sbagliato.
+    is_empty = abs(att) <= tol and abs(pas) <= tol
     if is_empty:
         warnings.append(f"ESTRAZIONE VUOTA: attivo {eur_it(att)} / passivo {eur_it(pas)} ~ 0 "
                         f"— nessun dato estratto (NON quadra)")

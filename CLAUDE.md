@@ -315,6 +315,11 @@ ciò che non si può non sapere. Ogni voce dice la regola e **cosa si rompe** a 
   `reliability.assess` (`UNRELIABLE` mai per assenza: un controllo mancante dà `DERIVED`), nel
   cancello del riscatto vision (`residual_measured`) e nel gate infrannuale. Un controllo che manca
   è «non lo so», e «non lo so» non blocca.
+- **I totali che tornano non provano che un conto sia al suo posto.** Un fondo ammortamento letto come riserva lascia
+  identici attivo, passivo e risultato stampati e usciva `verified`. `importers/lettore/sospetti.py` nomina i conti di
+  netto e fondi rischi che il loro nome smentisce («CONTI DA CONTROLLARE NEL PASSIVO»): il bilancio esce
+  `review_required`, nessun importo si sposta. Non copre `situazione_contabile_parser`. →
+  `docs/import/REGOLE-IMPORT-04-QUADRATURE.md` §16
 - **Un estrattore dichiara sempre le proprie chiavi diagnostiche, anche a zero**
   (`_unclassified_mass`, `_plug_residual`): a valle una chiave **assente vale zero**, quindi tacere
   equivale a dichiararsi pulito. Vale per chiunque scriva un estrattore nuovo.

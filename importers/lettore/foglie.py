@@ -1153,9 +1153,53 @@ def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
                   f"saldo: titoli e percorso di legge non lo dicevano")
         if avviso not in doc.avvisi:
             doc.avvisi.append(avviso)
-    return out
+    return _versi_dai_titoli(doc, righe, out)
 
 
+_TITOLO_DEL_VERSO = re.compile(r"^(costi|ricavi)$")
+
+
+def _versi_dai_titoli(doc: Documento, righe: list[Riga], foglie: list[Foglia]) -> list[Foglia]:
+    """Un conto economico a colonna unica a blocchi: il titolo «Costi» (ripetuto in testa a ogni pagina), i conti,
+    «Totale Costi»; poi «Ricavi», i conti, «Totale Ricavi» (PDF fe8ba784). Quando la parentela non arriva fino al
+    totale (`_verso_dal_totale`: i mastri in una colonna e i conti nell'altra) i conti restavano senza verso e lo
+    sceglieva il modello conto per conto. Il titolo da solo non basta, lo prova la somma: le foglie fra i titoli e il
+    totale dello stesso nome lo rifanno al centesimo. Vale solo se entrambi i blocchi sono provati e se nessuna foglia
+    del conto economico a colonna unica ne resta fuori; un verso gia' deciso che dice il contrario ferma tutto."""
+    ce = [f for f in foglie if f.sezione == "CE" and f.lato == "U"]
+    if not ce or all(f.verso_ce for f in ce):
+        return foglie
+    per_id = {f.id: f for f in ce}
+    blocco: str | None = None
+    versi: dict[str, str] = {}
+    somme = {"costi": _ZERO, "ricavi": _ZERO}
+    stampati: dict[str, Decimal] = {}
+    for r in righe:
+        if r.sezione != "CE" or r.lato != "U":
+            continue
+        n = _norm(r.etichetta).strip(" .:|")
+        titolo = _TITOLO_DEL_VERSO.match(n) if not r.celle and not r.codice else None
+        chiude = _TOTALE_DEL_VERSO.search(n) if r.celle and not r.codice else None
+        if titolo:
+            blocco = titolo.group(1) if titolo.group(1) not in stampati else None
+        elif chiude:
+            valori = {c.valore for c in r.celle.values()}
+            if len(valori) != 1 or chiude.group(1) in stampati:
+                return foglie
+            stampati[chiude.group(1)], blocco = valori.pop(), None
+        elif r.id in per_id:
+            if blocco is None:
+                return foglie
+            versi[r.id] = {"costi": "costo", "ricavi": "ricavo"}[blocco]
+            somme[blocco] += per_id[r.id].importo
+    if set(stampati) != {"costi", "ricavi"} or any(abs(somme[k] - v) > _CENTESIMO for k, v in stampati.items()):
+        return foglie
+    if any(f.verso_ce and f.verso_ce != versi[f.id] for f in ce):
+        return foglie
+    return [replace(f, verso_ce=versi[f.id]) if f.id in versi else f for f in foglie]
+
+
+_CENTESIMO = Decimal("0.01")
 _MIN_COSTI_NEGATIVI = 5
 _QUOTA_COSTI_NEGATIVI = 0.7
 

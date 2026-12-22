@@ -238,7 +238,8 @@ def _risultato_deterministico(_det: dict, struttura, modo: str, t0: float) -> "R
                  "lato_corretti": 0, "lato_irrisolti": [], "risultato_duplicato": [],
                  "padri_esclusi": [], "fonte": _det["parser"],
                  "immobilizzazioni_negative": list(_det.get("immobilizzazioni_negative") or []),
-                 "immobilizzazioni_solo_totale": list(_det.get("immobilizzazioni_solo_totale") or [])}
+                 "immobilizzazioni_solo_totale": list(_det.get("immobilizzazioni_solo_totale") or []),
+                 "conti_sospetti": list(_det.get("conti_sospetti") or [])}
     report = {
         "esito": _det["esito"], "modo": modo, "fonte": f"deterministico:{_det['parser']}",
         "struttura": struttura.report(),
@@ -256,6 +257,10 @@ def _risultato_deterministico(_det: dict, struttura, modo: str, t0: float) -> "R
         **({"dettagli": {"fonte": "prospetto_e_nota_xbrl", **_det["dettagli"]}}
            if _det.get("dettagli") is not None else {}),
         **({"ignoti": _det["ignoti"]} if _det.get("ignoti") else {}),
+        # frasi gia' pronte per l'utente: cio' che il lettore ha corretto o trovato strano nel documento
+        **({"avvisi": list(_det["avvisi"])} if _det.get("avvisi") else {}),
+        # il documento quadra ma porta un numero impossibile: si importa, e il bilancio e' da rivedere
+        **({"da_rivedere": list(_det["da_rivedere"])} if _det.get("da_rivedere") else {}),
         **({"approssimazioni": _det["approssimazioni"]} if _det.get("approssimazioni") else {}),
         **({"causa": _det["causa"], "contraddizioni": _det["contraddizioni"]}
            if _det.get("causa") else {}),
@@ -317,6 +322,7 @@ def _tenta_lettore(file_path: str) -> tuple[dict | None, dict]:
             # un'immobilizzazione negativa tenuta com'e' stampata, come da `conti.py` (2026-12-22)
             e["immobilizzazioni_negative"] = list(d.get("immobilizzazioni_negative") or [])
             e["immobilizzazioni_solo_totale"] = list(d.get("immobilizzazioni_solo_totale") or [])
+            e["conti_sospetti"] = list(d.get("conti_sospetti") or [])
             return e, {"esito": "adottato", **rep}
         if "misura" in e.get("lettura", {}):
             rep["misura"] = {k: str(v) for k, v in e["lettura"]["misura"].items()}

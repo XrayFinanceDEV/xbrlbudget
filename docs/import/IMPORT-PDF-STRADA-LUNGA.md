@@ -103,8 +103,8 @@ sui valori di SP e CE, non sul solo esito.
 
 Ogni regola è generale, scritta sul comportamento del documento e non su un file:
 
-- **Costi stampati col segno del loro effetto** ("Totale (B) -33.155.832", "17) interessi
-  -11.460"): una seconda lettura, tentata solo se la letterale non chiude, che gira i costi e si
+- **Costi stampati col segno del loro effetto** ("Totale (B) -90.000", "17) interessi
+  -500"): una seconda lettura, tentata solo se la letterale non chiude, che gira i costi e si
   adotta solo se *ogni* controllo torna (413, 115).
 - **Dettaglio dei conti sotto la voce.** Una riga a zero non può togliere dettaglio con massa:
   con i segni liberi lo zero "si compone" con qualunque mastro e i suoi conti. La prova coi segni

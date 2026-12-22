@@ -1170,11 +1170,38 @@ Struttura:
 
 Rifiutati e da lasciare rifiutati (non sono difetti del lettore): il prospetto riclassificato («Voce», «RISULTATO
 OPERATIVO LORDO»); le situazioni contabili a sezioni contrapposte («IMMOBILIZZAZIONI … DEBITI» sulla stessa
-riga); le situazioni contabili coi movimenti, che stampano il risultato del periodo fuori dal netto (attivo e
-passivo stampati diversi del risultato); i documenti che si contraddicono (utile dello stato patrimoniale diverso
-da quello del conto economico); il testo con le colonne non allineate (un'estrazione rotta); il netto infrannuale
-che chiude il risultato del periodo con una «Differenza calcolata» fra le altre riserve e stampa la IX fuori dal
-totale.
+riga); i documenti che si contraddicono (utile dello stato patrimoniale diverso da quello del conto economico); il
+testo con le colonne non allineate (un'estrazione rotta). Fino al 2026-12-22 ne facevano parte anche le situazioni che
+stampano il risultato fuori dal netto e il netto infrannuale con l'utile ripetuto fra le riserve: ora si leggono,
+quando è il documento a provarlo (sotto).
+
+### I sospesi del collaudo di dicembre (2026-12-22) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, coi test in `tests/test_sospesi_dicembre.py` (numeri inventati). Sui 543
+PDF unici del corpus: sette file in più si adottano al centesimo, uno guadagna l'anno precedente, nessuno dei file già
+adottati cambia un importo.
+
+- **Il risultato stampato solo nel riepilogo finale** (`_blocco_risultato`, `_risultato_nel_netto`): «ATTIVO, PASSIVO,
+  UTILE STATO PATRIMONIALE, COSTI, RICAVI, UTILE CONTO ECONOMICO» in calce. Se attivo − passivo è il risultato stampato,
+  il risultato va alla voce IX e i totali del netto e del passivo crescono di tanto. Mai se il passivo stampa già una IX
+  con un importo: sarebbe contato due volte.
+- **L'utile stampato due volte nel netto** (`_utile_ripetuto_nelle_riserve`): dentro le altre riserve e alla voce IX,
+  col «Totale patrimonio netto» che lo conta una volta. Lo prova quel totale, che è la somma delle voci senza la IX. Si
+  toglie dalla riserva, dove resta l'arrotondamento, e lo dice l'avviso «UTILE STAMPATO DUE VOLTE NEL PATRIMONIO NETTO».
+- **Un totale attivo stampato negativo** si adotta se ogni controllo chiude: i saldi invertiti passano all'altro lato
+  (`_saldi_negativi_all_altro_lato`), il bilancio esce `review_required` (`da_rivedere`) e l'avviso «TOTALE ATTIVO
+  NEGATIVO NEL DOCUMENTO» chiede di controllarlo, nominando le rimanenze iniziali senza rimanenze finali quando ci sono. *Prima* `check_quadratura` lo chiamava «estrazione
+  vuota», perché `is_empty` guardava se i totali erano sotto la tolleranza e non se erano zero.
+- **Lo schema prima del D.Lgs. 139/2015**: «3) altri» fra i fondi per rischi è la 4) di oggi; «4-bis» e «4-ter» dei
+  crediti sono la 5-bis e la 5-ter.
+- **Numero, lettera e scadenza insieme** (`_enumeratori_composti`): «5-bis.a) Crediti tributari (entro es. successivo)».
+- **Il totale col nome della voce, senza la parola «totale»** (`_totali_col_nome_della_voce`): vale solo se le righe in
+  mezzo lo rifanno in ogni colonna.
+- **La voce sorella coi conti a segno opposto** (`_sorella_a_segno_opposto`, `_gruppo_che_si_annulla`): una sotto-voce e
+  i suoi conti presi col segno opposto sommano a zero, quindi la prova coi segni liberi chiudeva sempre e la voce spariva
+  nel dettaglio di quella sopra. Un gruppo che si annulla non è una prova.
+- **Le perdite su cambi stampate positive** (`_perdite_su_cambi`) si girano solo se così rifanno il totale della 17-bis e
+  sommate com'erano no.
 
 ### Regole del lotto week-43 (2026-10-27) sulla lettura
 
@@ -1585,6 +1612,10 @@ esercizi. Ora:
 
 Il documento lo dice anche in modi che il primo giro non leggeva (giro 2 di dicembre 2026, lotto C; `colonne.py`,
 `foglie.py`). Mai una scelta per posizione: ciascuna regola vale solo quando il testo o i numeri la provano.
+- **La stessa colonna stampata a due rientri** (`righe._unisci_colonne_rientrate`, 2026-12-22): un gestionale rientra la
+  riga del conto tutta intera, importo compreso, e conti e mastri sembrano due colonne senza data. Diventano una quando
+  nessuna riga le porta entrambe, il rientro della riga dice da solo la colonna e almeno tre mastri, la maggioranza, sono
+  la somma esatta dei conti che li seguono. Dare e avere stampati allo stesso rientro restano due colonne.
 - **Abbreviazioni dell'esercizio in testata**: «Es. corr. 2026 Es. prec. 2025» e «ESER. 25/25 ESER. 24/24» sono
   testate (`_ABBREVIAZIONI_ESERCIZIO`). «AA/AA» vale l'esercizio che finisce nel secondo anno, come un anno nudo, solo
   subito dopo la parola dell'esercizio e con il secondo anno uguale o successivo al primo (`_data_in`): «12/25» da solo
@@ -1625,7 +1656,10 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
    dell'antenato o dal segno D/A (F3-2); su un CE a colonna unica in cui nessuno dei tre decide, dal «totale costi»
    o «totale ricavi» stampato che chiude il blocco, raggiunto risalendo i padri con un legame verificato dalla somma
    (`foglie._verso_dal_totale`, 2026-11-23, budget_1705: un costo con saldo avere stampato fra i ricavi è nella
-   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Un legame
+   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Quando la
+   parentela non arriva fino al totale, lo dicono i titoli del blocco (`foglie._versi_dai_titoli`, 2026-12-22): «Costi»,
+   i conti, «Totale Costi», poi «Ricavi», i conti, «Totale Ricavi». Lo prova la somma: le foglie fra titolo e totale lo
+   rifanno al centesimo in entrambi i blocchi, e nessuna ne resta fuori; altrimenti non si decide nulla. Un legame
    che vale per il verso è anche la catena di un solo membro dello stesso importo («RICAVI» sotto «TOTALE RICAVI»,
    `foglie._eco_del_padre`, giro 2 di dicembre 2026): resta un'ipotesi per le somme (R14), come per il percorso di
    legge (`_Percorsi._eco`). *Se si ignora:* i ricavi stampati dopo i costi restavano senza verso e il pareggio non si
@@ -1874,7 +1908,10 @@ confronta le foglie documento per documento):
   barra, «>12 mesi», «<12 mesi». I totali stampati di crediti e debiti entro/oltre decidono più della regola di
   testo (`percorso._scadenze_contro_ancore`). Il modello non sceglie mai entro/oltre;
 - **regole del proprietario nelle istruzioni** (`importers/lettore/regole_proprietario.py`, interruttore
-  `IMPORT_REGOLE_NEL_PROMPT`, **acceso per default** dal 2026-11-11, `0` = prompt di prima): le regole di giudizio sulla natura (D3-D16, P5-P7, W4, R3-*, e dal 2026-11-19 SAL: gli stati di avanzamento lavori fatturati sono ricavi delle vendite, `ce01`, non A.3),
+  `IMPORT_REGOLE_NEL_PROMPT`, **acceso per default** dal 2026-11-11, `0` = prompt di prima): le regole di giudizio sulla natura (D3-D16, P5-P7, W4, R3-*, dal 2026-11-19 SAL: gli stati di avanzamento lavori fatturati sono ricavi delle vendite, `ce01`, non A.3; dal
+  2026-12-22 SBF: effetti e ricevute al salvo buon fine fra le attività sono crediti verso clienti, non liquidità, anche
+  sotto un mastro «BANCHE S.B.F.»; e ACCONTI: gli anticipi ricevuti dai clienti, D.6, sono altri debiti e mai fornitori,
+  tutti i conti dello stesso mastro allo stesso modo),
   una riga ciascuna, entrano nei prompt della macro-voce e dei dettagli; la frase sul saldo a lato invertito resta
   per un fornitore qualunque a saldo dare (altri crediti), mentre P6 vale per i conti che si dichiarano anticipo,
   acconto o caparra; un fondo svalutazione o rischi su crediti rettifica i crediti verso clienti, mai un fondo

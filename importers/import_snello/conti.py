@@ -935,7 +935,7 @@ def da_coppie(coppie):
     +30.517/+7.831)."""
     diag = {"non_mappati": [], "escluse": [], "risultato_stampato": None, "lato_corretti": 0,
             "lato_irrisolti": [], "risultato_duplicato": [], "padri_esclusi": [],
-            "ce_segno_forzato": [], "valore_produzione_non_dettagliato": []}
+            "ce_segno_forzato": [], "valore_produzione_non_dettagliato": [], "sezione_solo_netto": []}
     # Si scarta solo la coppia IDENTICA (la stessa voce letta due volte, es. una pagina condivisa
     # fra lettura SP e CE). Lo stesso percorso con importi diversi sono voci distinte che la
     # legenda non separa (le sotto-lettere di B.III.2: budget_597 ne perdeva 26.268) e si sommano.
@@ -1015,6 +1015,15 @@ def da_coppie(coppie):
             # il CE restava coi soli costi (budget_1772/1774: milioni di sbilancio).
             codice = "ce01"
             diag["valore_produzione_non_dettagliato"].append(str(v.quantize(_C)))
+        if codice is None and p in ("CE.C", "CE.D") and v:
+            # «C) Proventi e oneri finanziari -40» (o la D) stampata col solo netto, senza le voci
+            # 15-17 (18-19): il CE micro e abbreviato. Nessun campo per la sezione intera: il netto va
+            # sulla voce del suo verso - proventi (ce14) o oneri (ce15), rivalutazioni (ce17a) o
+            # svalutazioni (ce17b) - e si dichiara. E' massa letta a cui si da' un nome, non un tappo;
+            # prima finiva in non_mappati e l'utile del CE si spostava di tanto.
+            codice = {("CE.C", True): "ce14", ("CE.C", False): "ce15",
+                      ("CE.D", True): "ce17a", ("CE.D", False): "ce17b"}[(p, v > 0)]
+            diag["sezione_solo_netto"].append([p, codice, str(v.quantize(_C))])
         if codice is None:
             diag["non_mappati" if p not in ("X", "R") else "escluse"].append([p, p, str(v.quantize(_C))])
             continue

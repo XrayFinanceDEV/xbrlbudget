@@ -1087,6 +1087,78 @@ situazioni CEE dello stesso gestionale che prima adottava il lettore e ora adott
 Totale passivo» non le rifiuta più) passano da `sp07f` a `sp06f`. Estendere la D14 ai lettori di
 legge sposta nove file verificati: è una decisione del proprietario.
 
+### Regole del giro 2 di dicembre (2026-12-22, lotto B) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, coi test in `tests/test_schema_legge_generico_giro2.py` (numeri
+inventati). Provate sui 133 PDF del giro: nessun file che il lettore adottava cambia lettura; cinque file prima
+rifiutati ora si adottano al centesimo su ogni totale stampato. Le foglie del lettore (che legge le copie di
+`_ereditati.py`) restano identiche sui 133.
+
+Colonne:
+- **Una colonna è tale se almeno quattro importi stanno entro la tolleranza dal suo bordo** (`_colonne_pagina`):
+  i numeri dentro le descrizioni («C/C 1234», «MUTUO N. …», «ANNO 2024») si concatenano in un gruppo largo ma non
+  si allineano. Prima facevano una colonna a sinistra, presa per il primo esercizio, e l'esercizio precedente
+  usciva dalla lettura.
+- **Con due anni diversi in testata gli esercizi sono le colonne datate** (`_ruoli_datati`): una colonna di
+  importi senza anno sopra non è un esercizio. Senza due anni decide l'ordine, come prima.
+- **Lo stesso importo stampato due volte su ogni riga del documento è una colonna sola** (`_colonne_gemelle`,
+  «Rettifiche | Importazione | Differenza»): non è un esercizio precedente.
+- **«Saldo iniziale | Dare | Avere | Saldo finale»: l'esercizio è il solo saldo finale**
+  (`_bordo_saldo_finale`, `_testata_movimenti`); la riga di testata non è una riga del prospetto.
+- **La cella di una colonna di percentuali («99%») sta nella coda degli importi** (`_PERCENTO`) e non è un
+  importo; prima fermava la coda e gli importi della riga finivano nella didascalia.
+- **La parola «Euro» lontana dagli importi è della didascalia** (`_euro_di_un_importo`): il simbolo o la
+  parola dell'euro fanno parte della cella solo se stanno attaccati a un importo.
+
+Righe:
+- **La testata ripetuta si toglie anche da una pagina senza voci di legge** (`_testate_ripetute`): lì contano
+  solo le righe nella fascia di margine. Prima la pagina con i soli «Ratei passivi» la teneva come riga.
+- **Il testo verticale del margine non è una riga** (`_righe_verticali`: la dicitura della tipografia stampata in
+  verticale si attaccava alle righe), **e nemmeno i filetti a caratteri** («===============», `_FILETTO`).
+- **Una didascalia con importi rimasta a metà frase continua nella riga sotto** (`_unisci_a_capo`: «C)
+  TRATTAMENTO DI FINE RAPPORTO DI» / «LAVORO SUBORDINATO»), anche in maiuscolo, ma mai una riga che finisce coi
+  due punti (un titolo) né una voce; la frase aperta si misura sulla parola ricompattata, così «T O T A L E P A S
+  S I V O» non finisce con la congiunzione «o». In geometria, anche una riga senza importi a meno di
+  un'interlinea dalla precedente e chiaramente più vicina a lei che alla seguente (`_PIU_VICINA`).
+- **La parola spaziata dentro una didascalia si ricompatta** (`_ricompatta_spaziato`): «T O T A L E D) DEBITI»
+  → «TOTALE D) DEBITI»; «DIFFER. TRA VALORE E COSTI» è la differenza A − B; «23) Risultati d'esercizio» il
+  risultato (numerazione di prima del D.Lgs. 139/2015). Le tre regole stanno anche nelle copie del lettore.
+
+Struttura:
+- **I conti d'ordine stanno fuori dal prospetto**: dal titolo «CONTI D'ORDINE», dopo il passivo, fino al conto
+  economico nessuna riga è una voce.
+- **La prima voce apre la sezione che il documento non intitola**: «A) Crediti verso soci» o «B)
+  Immobilizzazioni» subito dopo «STATO PATRIMONIALE» aprono l'attivo, «A) Patrimonio netto» il passivo, «A)
+  Valore della produzione» il conto economico; «ATTIVO 1.000» in fondo al lato è il suo totale.
+- **Il dettaglio coi segni stampati** (`_scompone`, `_scompone_tra_parentesi`, `_testa_che_somma`): la prova coi
+  segni liberi vale anche cambiata di segno («2) Variazione delle rimanenze» sopra «(Rimanenze iniziali)» e
+  «Rimanenze finali») e non conta le righe tutte a zero; una riga con la didascalia fra parentesi si sottrae
+  («(Sconti e abbuoni su acquisti)»); la testa più lunga della corsa che somma alla riga, con almeno due righe
+  diverse da zero, è il suo dettaglio e la sorella dopo resta («Imposte correnti» = IRES + IRAP, poi «Imposte
+  relative ad esercizi precedenti»). Sotto una riga con importo, una corsa di righe tutte a zero si toglie: non
+  porta massa.
+- **Il sottogruppo senza enumeratore col suo subtotale** (`_sottogruppi_senza_enumeratore`, «Riserve da condono
+  fiscale:» … «TOTALE Riserve da condono fiscale:»): titolo e subtotale si tolgono quando il subtotale è la
+  somma delle sue righe; letto come totale chiudeva la voce aperta.
+- **Il totale col nome uguale prima di quello contenuto** (`_titoli_con_totale`): «Totale DEBITI» chiude «D)
+  DEBITI», non «14) Altri debiti».
+- **Lo schema di prima del D.Lgs. 139/2015**: «VII - Altre riserve» è la voce VI di oggi; la sezione «E)
+  Proventi e oneri straordinari» tutta a zero si toglie (`_straordinari_a_zero`), con importi resta e la lettura
+  si rifiuta (i suoi «20)» e «21)» sono oggi imposte e risultato).
+- **La sezione C o D stampata col solo saldo** (`_sezioni_finanziarie_nette`, schema abbreviato e micro: «C)
+  Proventi e oneri finanziari −100» senza sotto-voci): il saldo va colonna per colonna sulla voce del suo segno,
+  oneri (17) se negativo, proventi (16) se positivo; per la D svalutazioni (19) o rivalutazioni (18). È la massa
+  letta su una voce dentro la sezione, non la scomposizione in proventi e oneri, che il documento non stampa: la
+  didascalia lo dichiara, e il saldo resta il totale della sezione, verificato.
+
+Rifiutati e da lasciare rifiutati (non sono difetti del lettore): il prospetto riclassificato («Voce», «RISULTATO
+OPERATIVO LORDO»); le situazioni contabili a sezioni contrapposte («IMMOBILIZZAZIONI … DEBITI» sulla stessa
+riga); le situazioni contabili coi movimenti, che stampano il risultato del periodo fuori dal netto (attivo e
+passivo stampati diversi del risultato); i documenti che si contraddicono (utile dello stato patrimoniale diverso
+da quello del conto economico); il testo con le colonne non allineate (un'estrazione rotta); il netto infrannuale
+che chiude il risultato del periodo con una «Differenza calcolata» fra le altre riserve e stampa la IX fuori dal
+totale.
+
 ### Regole del lotto week-43 (2026-10-27) sulla lettura
 
 Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il lotto).

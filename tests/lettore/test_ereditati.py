@@ -31,6 +31,8 @@ ETICHETTE = [
     "T - Totale passivo", "B.I.3 Diritti di brevetto", "C.II.5-bis Crediti tributari", "A.VIII Utili (perdite)",
     "B.9.a Salari e stipendi", "Totale B.I Immobilizzazioni immateriali", "TOTALE C) PROVENTI E ONERI FINANZIARI",
     "E.ON Energia", "A.s.d. Sportiva",
+    "T O T A L E D) DEBITI", "T O T A L E P A S S I V O", "Totalecrediti",
+    "DIFFER. TRA VALORE E COSTI DELLA PRODUZIONE (A-B)", "23) Risultati d'esercizio",
 ]
 
 TOKEN = ["1.234", "1.234.567", "123", "1.500.000,00", "-", "(1.234)", "31/12/2025", "31-12-2025", "01/01/25", "2025",

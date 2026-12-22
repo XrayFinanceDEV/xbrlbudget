@@ -513,6 +513,7 @@ async def upload_pdf(
 
     # Save to temporary file
     tmp_file = None
+    avviso_ocr = None   # l'avviso su MinerU deve arrivare anche su un rifiuto
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
             tmp.write(content)
@@ -547,7 +548,10 @@ async def upload_pdf(
 
     except PDFImportError as e:
         mark_error(db, upload_record, e)
-        raise HTTPException(status_code=422, detail=_dettaglio_rifiuto(e))
+        dettaglio = _dettaglio_rifiuto(e)
+        if avviso_ocr:
+            dettaglio["avviso_ocr"] = avviso_ocr
+        raise HTTPException(status_code=422, detail=dettaglio)
     except ValueError as e:
         mark_error(db, upload_record, e)
         raise HTTPException(

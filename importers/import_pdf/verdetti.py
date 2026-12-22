@@ -99,6 +99,36 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
                 f'e\' stato spostato - controllare C.I e C.III in Rettifiche.')
     return avvisi
 
+_NOMI_TAPPO = {'sp16g_altri_debiti_breve': 'altri debiti entro 12 mesi (sp16g)',
+               'sp06g_crediti_altri_breve': 'altri crediti entro 12 mesi (sp06g)',
+               'ce06_servizi': 'costi per servizi (ce06)'}
+
+
+def _avvisi_tappo_snello(report: dict) -> list[str]:
+    """Un tappo (scarto entro la soglia, chiuso su un campo di ripiego) si dice sempre all'utente: lo stato
+    «da rivedere» che ne segue non deve restare senza motivo."""
+    if (report or {}).get('esito') != 'tappo':
+        return []
+    _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
+    avvisi = []
+    for anno, t in ((report.get('tappo') or {}).items()):
+        if not isinstance(t, dict):
+            continue
+        parti = []
+        if t.get('campo') and t.get('importo'):
+            parti.append(f"{_euro_it(Decimal(str(t['importo'])))} € su {_NOMI_TAPPO.get(t['campo'], t['campo'])} "
+                         "per pareggiare attivo e passivo")
+        if isinstance(t.get('ce'), dict) and t['ce'].get('importo'):
+            parti.append(f"{_euro_it(Decimal(str(t['ce']['importo'])))} € su "
+                         f"{_NOMI_TAPPO.get(t['ce'].get('campo'), t['ce'].get('campo'))} "
+                         "per allineare l'utile del conto economico a quello dello stato patrimoniale")
+        if parti:
+            avvisi.append(
+                f"PICCOLA DIFFERENZA CHIUSA ({_anni.get(anno, anno)}): la lettura non quadrava di pochi euro "
+                "(arrotondamenti del documento o righe non lette) e la differenza e' stata messa: "
+                + '; '.join(parti) + ". Verificare in Rettifiche e spostarla sulla voce giusta.")
+    return avvisi
+
 # Decisione del proprietario (2026-11-19): uno sbilancio oltre meta' del totale attivo non e' un bilancio da
 # rettificare, e' una lettura non riuscita («non ha senso importare con sbilanci cosi' elevati»).
 _SBILANCIO_MASSIMO_QUOTA = Decimal("0.5")
@@ -460,12 +490,22 @@ def _classify_balance_failure(
                 "verificare le righe lette. "
                 f"{_UNBALANCED_WARNING_SUFFIX}",
             )
+        # Oltre la soglia: si dice che cosa e' stato letto, non si da' la colpa all'OCR. Il testo OCR
+        # (MinerU) spesso e' buono e lo scarto nasce nella lettura delle righe che lo segue (dicembre
+        # 2026: la stessa situazione contabile falliva uguale anche nel PDF di testo).
+        return BalanceFailureVerdict(
+            "Il documento è una scansione contabile: il testo è stato ricostruito con l'OCR, ma lo "
+            f"Stato Patrimoniale letto non quadra di {eur_it(_scarto)} (attivo "
+            f"{eur_it(_q.totale_attivo or _ta)}, passivo {eur_it(_q.totale_passivo or _tp)}), oltre "
+            "lo scarto ammesso per una scansione. Il file sorgente non viene dichiarato sbilanciato: "
+            "serve un PDF con testo selezionabile.",
+            None,
+        )
     if is_scanned or ocr_source:
         return BalanceFailureVerdict(
-            "Il documento è una scansione contabile, ma l'OCR non ha "
-            "ricostruito in modo affidabile colonne, gerarchie e totali. "
-            "Il file sorgente non viene dichiarato sbilanciato: serve una "
-            "lettura OCR strutturata oppure un PDF con testo selezionabile.",
+            "Il documento è una scansione contabile, ma dal testo ricostruito con l'OCR non si è "
+            "letto alcuno Stato Patrimoniale. Il file sorgente non viene dichiarato sbilanciato: "
+            "serve un PDF con testo selezionabile.",
             None,
         )
 

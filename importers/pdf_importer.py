@@ -25,7 +25,7 @@ from importers.nome_azienda import nome_azienda_pulito
 from importers.pdf_mapper import IVCEEMapper
 from importers.import_pdf.verdetti import (
     PDFImportError, _TOL_QUADRATURA, _UNBALANCED_WARNING_PREFIX, _UNBALANCED_WARNING_SUFFIX,
-    _avvisi_fondi_snello, _avviso_comparato_non_letto, _avviso_risultato_anno_prima_conti,
+    _avvisi_fondi_snello, _avvisi_tappo_snello, _avviso_comparato_non_letto, _avviso_risultato_anno_prima_conti,
     _avviso_risultato_in_apertura, _avviso_risultato_ricostruito, _classify_balance_failure,
     _declared_totals_contradiction, _it_amount, _resolve_validation_status, _rifiuta_lettura_non_riuscita,
     _prior_esistente_sostituibile, _rifiuta_passivo_non_letto, _should_import_prior, _single_year_read_prior_column,
@@ -1176,6 +1176,7 @@ def import_pdf_balance_sheet(
                 + ') - affinare le riclassifiche in Rettifiche.')
         if _snello is not None:
             sc_quadratura_warnings.extend(_avvisi_fondi_snello(_snello.report.get('diag') or {}))
+            sc_quadratura_warnings.extend(_avvisi_tappo_snello(_snello.report))
 
         # Diagnose the CE/SP result gap for PDF routes. The helper records
         # differences, including comparisons with a declared result when present,
@@ -1371,8 +1372,8 @@ def import_pdf_balance_sheet(
                    e.get('basis', '').startswith('management_') for e in _source_current.get('maturity', [])):
             warnings.append(
                 "SCADENZE STIMATE CON REGOLA GESTIONALE: in assenza di indicazioni "
-                "esplicite, crediti/debiti entro 12 mesi e finanziamenti/mutui "
-                "(anche soci o altri finanziatori) oltre 12 mesi. "
+                "esplicite, crediti e debiti sono considerati entro 12 mesi, "
+                "finanziamenti e mutui compresi (anche soci o altri finanziatori). "
                 "Le scadenze documentate prevalgono; consultare la provenienza dell'importazione."
             )
         # Un messaggio per ciascun caso: la dicitura ORIGINALE (solo debiti) resta byte per byte per

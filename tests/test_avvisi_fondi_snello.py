@@ -35,3 +35,23 @@ def test_una_sotto_voce_negativa_dice_che_resta_solo_il_totale():
     assert len(avvisi) == 1
     assert avvisi[0].startswith("IMMOBILIZZAZIONI SENZA DETTAGLIO")
     assert "sp03b_impianti_macchinari" in avvisi[0] and "sp03_immob_materiali" in avvisi[0]
+
+
+def test_un_tappo_si_dice_sempre_all_utente():
+    from importers.import_pdf.verdetti import _avvisi_tappo_snello
+    report = {"esito": "tappo", "tappo": {"corrente": {
+        "soglia": "10", "campo": "sp06g_crediti_altri_breve", "importo": "3.00",
+        "ce": {"campo": "ce06_servizi", "importo": "0.50"}}}}
+
+    avvisi = _avvisi_tappo_snello(report)
+
+    assert len(avvisi) == 1
+    assert avvisi[0].startswith("PICCOLA DIFFERENZA CHIUSA (esercizio)")
+    assert "sp06g" in avvisi[0] and "ce06" in avvisi[0] and "3,00" in avvisi[0]
+
+
+def test_senza_tappo_nessun_avviso():
+    from importers.import_pdf.verdetti import _avvisi_tappo_snello
+    assert _avvisi_tappo_snello({"esito": "ok", "tappo": {"corrente": None}}) == []
+    assert _avvisi_tappo_snello({"esito": "tappo", "tappo": {"corrente": None}}) == []
+    assert _avvisi_tappo_snello({}) == []

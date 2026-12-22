@@ -63,6 +63,8 @@ class Classification(NamedTuple):
 _VOCI_CE_CON_PAROLE_PATRIMONIALI = (
     r"svalutazion\w*\s+(?:delle\s+)?immob\w*",
     r"ammortament\w*\s+(?:delle\s+)?immob\w*",
+    # la stessa voce abbreviata: «AMM.TO DELLE IMMOBILIZZAZIONI IMMATERIALI» su un solo conto economico
+    r"amm\.?\s*(?:to|ti)\b\.?\s+(?:delle\s+|dell'?\s*)?immob\w*",
     r"iscritt\w*\s+nelle\s+immobilizzazioni",
     r"(?:compresi|iscritt\w*)\s+nell'?\s*attivo\s+circolante",
     r"attivita'?\s+e\s+passivita'?\s+finanziari\w*",

@@ -1166,3 +1166,25 @@ def test_conti_che_si_annullano_senza_rientro_non_fanno_un_gruppo(tmp_path):
              ("33.03.05", "BETA SPA", "2.000,00"), ("33.05", "Fatture da ricevere", "100,00")]
     doc = _leggi_pagine(tmp_path, _quattro_sezioni(righe, x_partita=40))
     assert not _conto_col_nome(doc, "Fornitori terzi Italia").figli.get(0)
+
+
+def test_catena_in_tolleranza_prosegue_verso_la_chiusura_esatta():
+    # giro di dicembre 2026 (cifre inventate): il primo conto sta entro il centesimo del mastro, ma la chiusura esatta
+    # arriva col conto dopo. Fermarsi al primo lasciava il mastro foglia, contato con i suoi conti.
+    doc = _documento([(20, "", "Crediti", "300,00"), (20, "", "Clienti", "100,00"), (20, "", "Altri", "200,00"),
+                      (20, "", "DEBITI VERSO FORNITORI", "1.500,39"), (40, "", "Fornitori Italia", "1.500,38"),
+                      (40, "", "Fatture da ricevere", "0,01")])
+    mastro = _conto(doc, "DEBITI VERSO FORNITORI")
+    assert mastro.totale
+    assert _conto(doc, "Fornitori Italia").padre == mastro.id
+    assert _conto(doc, "Fatture da ricevere").padre == mastro.id
+
+
+def test_catena_misura_il_rientro_del_figlio_sulla_descrizione():
+    # giro di dicembre 2026 (cifre inventate): il titolo del sotto-mastro, senza codice, e' rientrato a 44; il suo
+    # unico conto ha il codice a 20 e la descrizione a 60. Non e' meno rientrato del titolo: la catena regge.
+    doc = _documento([(20, "", "Crediti", "300,00"), (20, "", "Clienti", "100,00"), (20, "", "Altri", "200,00"),
+                      (44, "", "Spese per beni", "480,40"), ((20, 60), "7001234", "Materie di consumo", "480,40")])
+    titolo = _conto(doc, "Spese per beni")
+    assert titolo.totale
+    assert _conto(doc, "Materie di consumo").padre == titolo.id

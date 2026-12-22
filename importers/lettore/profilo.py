@@ -371,6 +371,27 @@ def _titolo_di_lato(r: RigaFisica, colonne: list[Colonna]) -> bool:
     return 0 < len(parole) < n and intestazione(" ".join(parole)) in (["Attivo"], ["Passivo"])
 
 
+# La testata a coppia dei due lati di una sezione contrapposta, senza un titolo di sezione: «Attività Passività»,
+# «Costi Ricavi», o le testate di colonna col lato in coda («Conto attività / Descrizione attività / Saldo
+# attività / Conto passività / ...», «Conto costi / ... / Saldo ricavi»). Le parole della testata si tolgono; se
+# restano esattamente i due lati di una sezione, la riga la apre. Un lato solo non basta (a meta' di un CE una
+# riga «Passivita'» resta un conto).
+_PAROLE_DI_COLONNA = {"conto", "conti", "codice", "cod", "descrizione", "anagrafica", "saldo", "saldi", "importo",
+                      "importi", "pagina", "pag", "dell", "del", "esercizio", "periodo", "e"}
+_LATI_DELLA_SEZIONE = {"attivo": ("SP", "A"), "attivita": ("SP", "A"), "passivo": ("SP", "P"),
+                       "passivita": ("SP", "P"), "costi": ("CE", "C"), "ricavi": ("CE", "R")}
+
+
+def _titolo_dai_due_lati(r: RigaFisica) -> str | None:
+    parole = re.findall(r"[a-z]+", _norm(_testo(r)))
+    resto = [p for p in parole if p not in _PAROLE_DI_COLONNA]
+    if not resto or any(p not in _LATI_DELLA_SEZIONE for p in resto):
+        return None
+    sezioni = {_LATI_DELLA_SEZIONE[p][0] for p in resto}
+    lati = {_LATI_DELLA_SEZIONE[p][1] for p in resto}
+    return sezioni.pop() if len(sezioni) == 1 and len(lati) == 2 else None
+
+
 _APRE_IL_CE = re.compile(r"^A\)?VALOREDELLAPRODUZIONE$")
 _CONTI_D_ORDINE = re.compile(r"^(?:TOTALE)?CONTID\W?ORDINE$")
 
@@ -509,13 +530,16 @@ def _senza_riepilogo(grezze: list[list[tuple]], titolo: int | None) -> list[list
     return grezze[:titolo + 1] + grezze[fine:]
 
 
-def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: list[str]) -> list[list[str]]:
+def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: list[str],
+             titoli_scartati: dict[int, list[tuple[float, str]]] | None = None) -> list[list[str]]:
     """Per pagina e riga, la sezione: l'ultimo titolo sopra la riga; sopra il primo titolo, la sezione della
     pagina prima finche' quella non si e' chiusa col suo totale; una pagina senza titoli che chiude con un
-    totale dell'altra sezione decide da se' (`collect_source_rows` 255-267, `sezione_della_chiusura`)."""
+    totale dell'altra sezione decide da se' (`collect_source_rows` 255-267, `sezione_della_chiusura`).
+    `titoli_scartati`: per pagina, i titoli stampati su righe tolte dal prospetto (la testata di colonna coi due
+    lati, «Conto costi / Saldo costi / Conto ricavi / Saldo ricavi», che apre il CE a meta' pagina)."""
     ultima, chiusa = "", False
     out = []
-    for righe in pagine:
+    for n_pagina, righe in enumerate(pagine, start=1):
         titoli = []
         ultimo_titolo = None
         for k, r in enumerate(righe):
@@ -524,9 +548,16 @@ def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: lis
                 s = _titolo_debole(r, colonne)
             if s is None and not titoli and (not ultima or chiusa) and _titolo_di_lato(r, colonne):
                 s = "SP"        # solo dove nessuna sezione e' aperta: a meta' di un CE «PASSIVO ...» resta un conto
+            if s is None and not titoli and not _ha_celle(r, colonne):
+                s = _titolo_dai_due_lati(r)
             if s is not None:
                 titoli.append((r.y, s))
                 ultimo_titolo = k
+        # la testata coi due lati vale solo dove nessun titolo esplicito la precede sulla pagina: sotto «CONTI
+        # D'ORDINE» la testata «Attivita' / Passivita'» non riapre lo stato patrimoniale
+        primo = min((y for y, _ in titoli), default=None)
+        titoli += [(y, s) for y, s in (titoli_scartati or {}).get(n_pagina, ()) if primo is None or y < primo]
+        titoli.sort()
         grezze = _tuple(righe)
         chiusura = _SEZIONI.get(sezione_della_chiusura(grezze) or "")
         if ultima and not chiusa and (titoli or chiusura in (None, ultima)):
@@ -1268,7 +1299,12 @@ def profilo_documento(righe: list[RigaFisica], *, altezze: dict[int, float] | No
     elif indizio.split()[1] not in _MACRO_ATTESA[tipo]:
         avvisi.append(f"tipo {tipo}, ma il {indizio} (solo un indizio)")
 
-    per_riga = _sezioni(pagine, colonne, avvisi)
+    titoli_scartati: dict[int, list[tuple[float, str]]] = {}
+    for n, rr in enumerate(pagine_tutte, start=1):
+        for r in rr:
+            if (r.pagina, r.y) in scartate and not _ha_celle(r, colonne) and (s := _titolo_dai_due_lati(r)):
+                titoli_scartati.setdefault(n, []).append((r.y, s))
+    per_riga = _sezioni(pagine, colonne, avvisi, titoli_scartati)
     sezioni_righe = {(r.pagina, r.y): s for rr, ss in zip(pagine, per_riga) for r, s in zip(rr, ss)}
     sezioni_lati = _sezioni_dei_lati(pagine, colonne, confine, confini) if confine is not None and not contrapposto \
         else {}

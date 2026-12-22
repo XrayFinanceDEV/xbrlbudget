@@ -168,6 +168,71 @@ def _colonne_per_scadenza(tokens: list[str], line) -> list[tuple[float, str]]:
     return out
 
 
+_STACCO_FRA_PAROLE = 5.0     # piu' stretto di cosi' e' lo spazio fra due parole della stessa didascalia
+_PAGINA_A_SEZIONE_UNICA = object()   # il confine non c'e': la pagina ha un lato solo
+_IMPORTO_IN_EURO = re.compile(r"\(?-?(?:\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+,\d{2})\)?-?")
+
+
+def _confine_fuori_dalle_didascalie(words, split: float, cluster_rows):
+    """Il confine fra le due sezioni contrapposte non taglia una didascalia: «Patrimonio netto» con
+    «Patrimonio» a sinistra del confine e «netto» a destra (il confine stimato sul centro dei codici
+    di destra, mentre i titoli dei gruppi senza codice cominciano piu' a sinistra) mandava la prima
+    parola sul lato sinistro, e «Totale ricavi» diventava «ricavi»: un totale stampato letto come
+    conto (i ricavi contati due volte). Se una riga ha due parole a meno di uno spazio l'una
+    dall'altra ai due lati del confine, o una parola a cavallo, il confine si sposta all'inizio
+    di quella didascalia; mai sopra un importo (un importo resta sul lato che aveva) e, se non si
+    trova un punto libero, resta dove era. Se spostandolo a sinistra delle didascalie non resta alcun
+    importo sul lato sinistro, la pagina e' a sezione unica: `_PAGINA_A_SEZIONE_UNICA`."""
+    righe = [sorted(line, key=lambda w: w[0]) for line in cluster_rows(words, -1e9, 1e9)]
+
+    def centro(w):
+        return (w[0] + w[2]) / 2
+
+    def importo(w):
+        # un importo in euro, coi decimali o col punto delle migliaia: «17», «23016» di un indirizzo, il
+        # numero di pagina o un codice non fanno di un'intestazione una riga di conto
+        return _IMPORTO_IN_EURO.fullmatch(str(w[4]).strip()) is not None
+
+    nuovo = split
+    for _ in range(20):
+        taglio = None
+        for parole in righe:
+            if not any(importo(w) for w in parole if centro(w) >= nuovo):
+                continue        # solo le righe di conto del lato destro: un titolo a tutta pagina non e' un lato
+            for k, w in enumerate(parole):
+                if centro(w) >= nuovo:
+                    break
+                dopo = parole[k + 1] if k + 1 < len(parole) else None
+                a_cavallo = w[2] > nuovo + 0.5
+                attaccata = dopo is not None and centro(dopo) >= nuovo and dopo[0] - w[2] < _STACCO_FRA_PAROLE
+                if not (a_cavallo or attaccata):
+                    continue
+                # l'inizio della didascalia: le parole attaccate a sinistra di questa
+                inizio = k
+                while inizio > 0 and parole[inizio][0] - parole[inizio - 1][2] < _STACCO_FRA_PAROLE:
+                    inizio -= 1
+                if any(importo(x) for x in parole[inizio:k + 1]):
+                    return split
+                x = parole[inizio][0] - 0.5
+                taglio = x if taglio is None else min(taglio, x)
+        if taglio is None:
+            break
+        nuovo = taglio
+    else:
+        return split
+    if nuovo == split:
+        return split
+    if not any(importo(w) and centro(w) < nuovo for w in words):
+        # a sinistra delle didascalie non resta nessun importo: la pagina non ha due lati (le pagine di soli
+        # costi di una contrapposta, col confine della pagina prima che cadeva dentro le descrizioni e mandava
+        # gli importi da una parte e le descrizioni dall'altra)
+        return _PAGINA_A_SEZIONE_UNICA
+    # lo spostamento passa al lato destro solo parole di didascalia, mai un importo
+    if any(importo(w) and nuovo <= centro(w) < split for w in words):
+        return split
+    return nuovo
+
+
 def collect_source_rows(file_path: str, ocr_text: str | None = None) -> list[SourceRow]:
     """Read ALL pages, including notes, preserving rows, sides and numeric cells.
 
@@ -360,12 +425,20 @@ def collect_source_rows(file_path: str, ocr_text: str | None = None) -> list[Sou
                 if split is not None:
                     from importers.situazione_contabile_parser import _hier_split_ai_codici
                     split = _hier_split_ai_codici(words, split, page.rect.width)
+                    split = _confine_fuori_dalle_didascalie(words, split, _be_cluster_physical_rows)
             layout = (round(page.rect.width), round(page.rect.height))
-            if split and two_sides:
+            if split is _PAGINA_A_SEZIONE_UNICA:
+                split = None
+            elif split and two_sides:
                 physical_splits[layout] = split
             elif split is None:
                 split = physical_splits.get(layout)
-            bands = (("L", -1e9, split), ("R", split, 1e9)) if split else (("T", -1e9, 1e9),)
+                if split is not None and not repair_eligible:
+                    # il confine della pagina prima, ma sulle didascalie di questa pagina
+                    split = _confine_fuori_dalle_didascalie(words, split, _be_cluster_physical_rows)
+                    if split is _PAGINA_A_SEZIONE_UNICA:
+                        split = None
+            bands =(("L", -1e9, split), ("R", split, 1e9)) if split else (("T", -1e9, 1e9),)
             if repair_eligible:
                 # A damaged text layer breaks the token-join loop below: it joins
                 # a physical row's tokens in reading order, and a fragmented

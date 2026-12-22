@@ -73,6 +73,10 @@ _VOCI_CE_CON_PAROLE_PATRIMONIALI = (
 
 
 _MIN_CONTI_VERIFICA = 30
+# un codice puntato a inizio riga con almeno tre segmenti, anche di una cifra («7.1.3.20»)
+_PUNTATO_CORTO = re.compile(r"(?m)^\s*(\d{1,3}(?:\.\d{1,4}){2,})(?=\s|$)")
+# un importo seguito dal lato del saldo, D o A, in una colonna «SEGNO»
+_IMPORTO_CON_SEGNO_DA = re.compile(r"\d,\d{2}\s+[DA](?=\s|$)")
 
 
 def compute_signals(text: str, file_path: Optional[str] = None) -> Dict[str, object]:
@@ -188,9 +192,17 @@ def compute_signals(text: str, file_path: Optional[str] = None) -> Dict[str, obj
     # quando il rilevatore dei layout non ne riconosce la forma (codici puntati alfanumerici «10.05.3K», conti a 8
     # cifre col partitario sotto): finiva fra gli schemi di legge, letto da Qwen come uno schema (budget_1776, 13
     # milioni di sbilancio), o rifiutato come «non riconosciuto» (budget_1562, 667).
+    # Lo stesso elenco quando il lato del saldo e' una colonna «SEGNO» con D/A accanto all'importo, e il piano dei
+    # conti ha codici puntati a segmenti corti («7.1.3.20», «9.4.100.15»): la regex dei puntati vuole segmenti di
+    # 2-3 cifre e la parola «dare/avere» non c'e', quindi una verifica di centinaia di conti finiva «non riconosciuta». Un
+    # codice puntato i cui segmenti dopo il primo sono tutti di tre cifre e' un importo con le migliaia, non un conto.
+    corti = [m.group(1) for m in _PUNTATO_CORTO.finditer(text)]
+    s["dotted_corto"] = sum(1 for c in corti if any(len(seg) != 3 for seg in c.split(".")[1:]))
+    s["segno_da"] = len(_IMPORTO_CON_SEGNO_DA.findall(text)) if re.search(r"\bsegno\b", low) else 0
+    lato_del_saldo = s["dare_avere"] or int(s["segno_da"]) >= _MIN_CONTI_VERIFICA
     s["verifica_per_conti"] = bool(
-        s["dare_avere"] and int(s["coge_codes"]) >= _MIN_CONTI_VERIFICA and int(s["cee_path"]) < 5
-        and not s["riclassificata"] and not s["dettaglio"])
+        lato_del_saldo and int(s["coge_codes"]) + int(s["dotted_corto"]) >= _MIN_CONTI_VERIFICA
+        and int(s["cee_path"]) < 5 and not s["riclassificata"] and not s["dettaglio"])
 
     return s
 

@@ -42,6 +42,18 @@ Invece: ogni candidato confine viene **validato operativamente**, rieseguendo la
 righe. Vince quello che **massimizza il bilanciamento delle righe con descrizione sui due lati**;
 a parità, il più vicino al centro robusto della pagina. Se nessuno è valido → si usa il centro.
 
+**Il confine non taglia una didascalia** (`detail_enrichment._confine_fuori_dalle_didascalie`, giro di dicembre
+2026, causa «subtotali-sommati-alle-foglie»). Il candidato sta sul centro dei codici del lato destro, ma i titoli dei
+gruppi senza codice cominciano più a sinistra: «Patrimonio netto» perdeva «Patrimonio» a favore del lato sinistro e
+«Totale ricavi» diventava «ricavi», un totale stampato non più riconosciuto come tale e letto come un conto (i ricavi
+contati esattamente due volte). Su una riga di conto del lato destro (con un importo a destra del confine), due
+parole a meno di uno spazio ai due lati del confine, o una parola a cavallo, spostano il confine all'inizio di quella
+didascalia; lo spostamento non passa mai un importo da un lato all'altro, altrimenti il confine resta dov'era. Vale
+anche per il confine ereditato dalla pagina prima, rifatto sulle didascalie di ogni pagina. Se, spostato, a sinistra
+non resta alcun importo, la pagina non ha due lati e si legge a sezione unica (`T`): le pagine di soli costi di una
+contrapposta, dove il confine della pagina prima cadeva dentro le descrizioni e mandava gli importi da una parte e le
+descrizioni dall'altra.
+
 ### Il secondo passaggio, per le righe senza codice
 
 Alcune verifiche a due colonne sono pulitissime e non hanno codice conto: la riga è

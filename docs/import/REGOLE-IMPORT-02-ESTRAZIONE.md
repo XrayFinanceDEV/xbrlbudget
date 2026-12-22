@@ -1044,7 +1044,14 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
 - **Un conto orfano sotto un mastro si adotta solo se chiude al centesimo**
   (`situazione_contabile_parser._be_adotta_orfani`): un conto né padre né figlio per prefisso,
   stampato dopo una radice i cui figli non la sommano, diventa suo figlio solo se figli + orfano
-  = radice al centesimo (budget_1478). Il totale stampato decide, non il prefisso.
+  = radice al centesimo (budget_1478). Il totale stampato decide, non il prefisso. I figli del mastro
+  sono anche quelli stampati **dopo** l'orfano, fino alla radice successiva (un «Erario c/IVA» con
+  il codice dei debiti tributari a metà dei crediti, una banca fra i finanziamenti: il mastro torna
+  solo coi conti che li seguono); e un orfano che vale al centesimo il conto subito sopra, senza
+  figli e dentro un mastro che i suoi conti già spiegano, è il partitario di quel conto e non si
+  conta una seconda volta. Giro di dicembre 2026 («parentela-per-prefisso»): una situazione
+  contrapposta sbilanciata su entrambi i lati esattamente degli orfani contati due volte (più la
+  perdita dell'anno prima, che a residuo pulito torna in `sp12g`) ora si adotta in pari.
 - **Il risultato precedente con didascalia neutra prende il segno dalla colonna**
   (`conti._segno_pregresso`): «RISULT. D'ESERCIZIO PROVV. ANNO PRECEDENTE» senza
   utile/perdita, a due colonne, è utile nella colonna del passivo e perdita nell'altra
@@ -1152,7 +1159,14 @@ Le regole aggiunte con la misura sul campione:
 - **Tolleranza (C6) sulla cella del totale.** Un euro quando il totale è stampato all'unità (la colonna è tutta a
   interi, la cella non ha decimali, o sta nella colonna dei totali di una coppia), anche sopra figli al centesimo
   della stessa colonna (1533, 682: voci e conti in una colonna); altrimenti al centesimo. La chiusura esatta vince
-  ancora su quella in tolleranza (R17).
+  ancora su quella in tolleranza (R17). Una catena vale solo esatta (R14), quindi un figlio unico entro la
+  tolleranza non è una chiusura e la ricerca **prosegue**: «Debiti verso fornitori 1.500,39» sopra «Fornitori Italia
+  1.500,38» e «Fatture da ricevere 0,01» chiude coi due conti (giro di dicembre 2026; prima la ricerca si fermava al
+  primo, il mastro restava foglia e si contava coi suoi conti).
+- **Il rientro del figlio è quello della descrizione** (R14, giro di dicembre 2026). Un conto col codice si misura
+  dove comincia la descrizione, non il codice: certi gestionali stampano i titoli dei sotto-mastri rientrati e i
+  codici dei loro conti in una colonna più a sinistra, e misurato sul codice ogni conto sembrava meno rientrato del
+  suo titolo (catene rifiutate, titoli contati coi conti). Il totale resta misurato dove comincia la riga.
 - **Partite nominative (bilancio a quattro sezioni, P1.1 di OMNI, 2026-11-19).** Sotto un conto clienti o fornitori
   il documento stampa le partite (il numero di partita in una colonna a destra del codice del conto, poi il nome):
   sommano al conto, ma sono spesso più di 80 (caso A di OMNI, PDF 33fe940c: 96 clienti, 179 fornitori) e due o tre partite dello
@@ -1468,6 +1482,16 @@ metà lascia il documento non adottato e l'import prosegue sul percorso di §10.
 le misura offline `tests/corpus/foglie_campione.py`, che ripete il percorso fino alla guardia di costo senza modello e
 confronta le foglie documento per documento):
 
+- **testata coi due lati** (`profilo._titolo_dai_due_lati`, giro di dicembre 2026): un elenco contrapposto senza
+  titolo «Stato patrimoniale»/«Conto economico» apre la sezione con la riga dei due lati — «Attività / Passività»,
+  «Costi / Ricavi», o le testate di colonna col lato in coda («Conto costi … Saldo ricavi», anche quando la riga è
+  scartata come testata) —; tolte le parole di colonna devono restare esattamente i due lati di una sezione. Vale
+  solo dove nessun titolo esplicito la precede sulla pagina (sotto «CONTI D'ORDINE» la testata «Attività/Passività»
+  non riapre lo SP). Prima ogni riga prendeva la sezione del «Totale costi» in fondo (`senza_foglie_sp`), o la
+  pagina dei costi restava SP; il «Stato patrimoniale attivo totale» con «totale» in coda non è una chiusura;
+- **grassetto finto** (`geometria.parole_pagina`, giro di dicembre 2026): la stessa parola disegnata due volte,
+  spostata di meno di un punto, è una parola sola. La seconda copia raddoppiava le celle («9.992,46 9.992,46»), il
+  lettore vedeva colonne fantasma e perdeva le righe in grassetto (totali compresi);
 - **sezione all'indietro** (`profilo._sezioni_dalle_chiusure`): una riga ancora senza sezione prende quella del primo
   totale di chiusura con importi che la segue (attività/passività lo SP, costi/ricavi il CE), anche nelle pagine
   prima; un titolo ferma la propagazione, e le righe sotto un titolo «nessuna sezione» restano senza. La chiusura di

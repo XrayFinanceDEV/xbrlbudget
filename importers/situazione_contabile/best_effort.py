@@ -671,6 +671,26 @@ def _be_amount(up: str) -> Optional[Decimal]:
     m = re.search(r'(-?\d{1,3}(?:\.\d{3})*,\d{2})', up)
     return _parse_amount(m.group(1)) if m else None
 
+_MARCATORI_DI_TESTATA = ('SEZIONI CONTRAPPOSTE', 'BILANCIO DI VERIFICA')
+# A heading sits in the top quarter of the page, or is short wherever it is; a sentence of a
+# footnote is neither (the running title «Stato Patrimoniale e Conto Economico a Sezioni
+# Contrapposte - dal ... al ...» is long but at the top).
+_TESTATA_ALTEZZA = 0.25
+_TESTATA_PAROLE = 8
+
+
+def _in_intestazione(page) -> bool:
+    altezza = page.rect.height or 1.0
+    for blocco in page.get_text("dict").get("blocks", []):
+        for riga in blocco.get("lines", []):
+            testo = "".join(s.get("text", "") for s in riga.get("spans", [])).upper()
+            if not any(m in testo for m in _MARCATORI_DI_TESTATA):
+                continue
+            if riga["bbox"][1] / altezza <= _TESTATA_ALTEZZA or len(testo.split()) <= _TESTATA_PAROLE:
+                return True
+    return False
+
+
 def is_contrapposte_file(file_path: str) -> bool:
     """Coordinate-based detector for 2-physical-column 'sezioni contrapposte'
     trial-balance dumps. Distinguishes them from standard single-column IV-CEE
@@ -684,9 +704,12 @@ def is_contrapposte_file(file_path: str) -> bool:
     try:
         head = "".join(p.get_text() for p in doc[:3]).upper()
         # Strong textual markers are unique to trial-balance / contrapposte dumps
-        # and never appear in standard IV-CEE statements.
-        if ('SEZIONI CONTRAPPOSTE' in head or 'BILANCIO DI VERIFICA' in head
-                or 'TOTALE A PAREGGIO' in head):
+        # and never appear in standard IV-CEE statements - as HEADINGS. «Bilancio di
+        # verifica» and «sezioni contrapposte» count only in a heading line
+        # (_in_intestazione): a legal schema may cite its source in a footnote, «Schema
+        # costruito dal bilancio di verifica al ...» (dicembre 2026), and that sentence
+        # made it a contrapposte. «Totale a pareggio» is a row label: anywhere.
+        if 'TOTALE A PAREGGIO' in head or any(_in_intestazione(p) for p in doc[:3]):
             return True
         # Otherwise require, ON THE SAME PAGE: (a) account codes clustered in two
         # horizontal bands AND (b) ATTIVITA'/PASSIVITA' column headers side by

@@ -733,6 +733,11 @@ stessa convenzione di `residual_finalization`: massa letta, mai un plug), con un
 del proprietario: le immobilizzazioni materiali in `sp03b` impianti e macchinari, non in altri beni. Le
 assegnazioni stanno in `report['approssimazioni']` e nell'avviso «PROSPETTO SINTETICO»: l'utente le
 affina in Rettifiche.
+Un ultimo lettore che riconosce il documento e lo rifiuta lascia il motivo in `altri_lettori` (lettore, esito,
+`rifiuto`: il controllo e la didascalia o il totale che non torna), e quando si prosegue col modello il motivo
+arriva nel report, `validation_report["import_snello"]["deterministico"]["altri_lettori"]` (dicembre 2026: prima
+il report diceva solo `non_applicabile`, anche quando lo schema di legge generico si era fermato su una sola
+didascalia).
 
 **Verifica «Mastri» a 3/5 cifre** (budget_1401, Metaldecor): stesso gestionale e tracciato del «Mastri»
 a 4/8 cifre di Santini, con mastri `\d{3,4}` e conti `\d{5,8}`. Tre particolarità: un mastro con la sola
@@ -1090,6 +1095,41 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   quando `is_contrapposte_file` riconosce conti su due lati. budget_1432 era letto in «legge» e il
   modello mescolava lordi e fondi (sbilancio 585.819, ora 15.524,64). Sui 208 PDF la guardia può
   toccare 9 file; reimportati, 8 verificati e 1432 migliorato.
+- **Il profilo del lettore decide il modo prima del voto della vision** (`analisi.modo_da_mappe`,
+  `_profilo_schema_di_legge`, dicembre 2026). Se il profilo deterministico (`lettore.righe.profilo_pdf`: abbastanza
+  voci di legge, quasi nessuna riga con importi aperta da un codice conto) dice `schema`, il modo è «legge»,
+  qualunque sia il voto. La vision votava «riclassificato» o «piano dei conti» su schemi di legge a una colonna
+  (tre copie dello stesso bilancio CEE, due schemi fatti a mano, due schemi con la colonna «Dettaglio»), e in modo
+  «conti» voce, scadenze «entro/oltre», sottovoci e «Totale …» dello stesso percorso si sommavano tutte: crediti e
+  debiti raddoppiati, riserve contate tre volte. Il voto non è stabile: lo stesso file è passato da «conti» a
+  «legge» fra due esecuzioni. `legge_con_dettaglio` resta deciso dal testo come prima; un profilo `verifica`,
+  `contrapposte`, `schema-dettaglio` o `ignoto`, o un profilo che non si legge, lascia il voto.
+- **«Bilancio di verifica» e «sezioni contrapposte» sono marcatori solo in un'intestazione**
+  (`is_contrapposte_file`, vedi [REGOLE-IMPORT-01 §6](REGOLE-IMPORT-01-ROUTING.md)): uno schema di legge che in una
+  nota a piè di pagina cita il bilancio di verifica da cui è costruito era una «contrapposte», e questo fermava
+  l'eccezione al modo «conti» qui sopra.
+- **I titoli stampati correggono anche un lato solo** (`analisi._pagine_dai_titoli`, `_sp_dal_titolo`, dicembre
+  2026). Prima la correzione girava solo con SP e CE entrambi trovati dalla vision: tre pagine di SP date tutte al
+  CE lasciavano lo SP vuoto, e il passivo non lo leggeva nessuno. Con un lato solo, il primo titolo dello SP deve
+  stare su una pagina che la vision ha visto come prospetto: uno «Stato patrimoniale riclassificato» in una
+  relazione di analisi non apre lo SP. I titoli a lettere spaziate («S T A T O   P A T R I M O N I A L E») si
+  ricompattano prima (`_testi_pagine`, come fa già la mappa). Il CE si apre col titolo su una riga sua oppure, senza
+  titolo, con «A) Valore della produzione» (il CE cominciava sotto i conti d'ordine e il titolo compariva solo
+  nell'intestazione delle pagine dopo). Il CE finisce sulla pagina che stampa il risultato col suo importo
+  («Utile (perdita) dell'esercizio/del periodo»; sulla pagina di apertura conta solo ciò che sta sotto il titolo):
+  dopo vengono le note, che stampano cifre nella prosa, o pagine di stima e previsione.
+- **Una pagina di dettaglio che continua il prospetto è il prospetto** (`analisi._assorbi_continuazioni_perse`,
+  `_continua_da_dettaglio`, dicembre 2026). La vision dava `dettaglio_conti` alla coda dei debiti con «TOTALE
+  PASSIVO», alla coda del passivo sopra il titolo del CE, alla seconda pagina del CE; in modo «legge» quelle pagine
+  non entrano nella lettura delle macro voci, e la catena delle continuazioni si fermava lì (anche per la pagina
+  dopo, col risultato). Ora una pagina di dettaglio si assorbe se ha gli importi di una continuazione, non apre una
+  sezione diversa, porta almeno tre didascalie di legge enumerate («12) Debiti tributari», «II - Crediti»: non
+  soltanto righe di conto) e la pagina prima non ha già chiuso il lato col suo importo («Totale passivo», il
+  risultato del CE); la catena la attraversa, sempre al massimo due pagine. La pagina assorbita (`assorbita_da`)
+  non vota lo schema (prima dell'assorbimento non votava), resta al recupero dei dettagli
+  (`Struttura.pagine_dettaglio_assorbite`, dentro `pagine_dettagli()`) e, solo con `macro_include_dettaglio`,
+  anche fra le `pagine_dettaglio` che entrano nella lettura macro di entrambe le sezioni, come prima. Con la pagina
+  nello SP, anche `_pagine_di_apertura` vede la pagina dove il CE si apre a metà.
 
 ## 11. Lettore di righe unico (Fase 1)
 

@@ -487,6 +487,11 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
     if "xbrl_reso" in _det:
         # Task 25: un reso XBRL riconosciuto ma non adottato dichiara quale controllo e' fallito.
         _report_deterministico["xbrl_reso"] = _det["xbrl_reso"]
+    if _det.get("altri_lettori"):
+        # I lettori di ripiego (schema di legge generico, prospetto sintetico, fonti) che hanno riconosciuto il
+        # documento e lo hanno rifiutato dicono perche' (la didascalia che non sanno collocare, il totale che non
+        # torna): senza, il report diceva «non_applicabile» anche quando uno di loro era arrivato a un passo.
+        _report_deterministico["altri_lettori"] = list(_det["altri_lettori"])
 
     from importers.import_snello.verifica import misura, normalizza_forma, soglia, tappa, totali_stampati
 

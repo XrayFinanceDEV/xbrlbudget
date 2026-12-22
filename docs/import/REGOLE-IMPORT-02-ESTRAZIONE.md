@@ -1927,11 +1927,13 @@ confronta le foglie documento per documento):
   prima si confrontano le domande mandate al modello.
   - `spese_bancarie_nei_servizi`: la D9 dal mastro stampato. Un costo sotto un mastro di servizi che il modello ha messo
     negli oneri finanziari torna in `ce06`. Con la sola istruzione, a parità di mastro, il modello la seguiva in un file
-    sì e in uno no (13 file di dicembre), e il MOL cambiava. Restano `ce15` gli interessi e i conti sotto un titolo
+    sì e in uno no (15 file di dicembre), e il MOL cambiava. Restano `ce15` gli interessi e i conti sotto un titolo
     finanziario.
   - `effetti_fra_i_crediti`: effetti e ricevute bancarie all'incasso o al salvo buon fine messi in `sp09` vanno in
     `sp06a`, e così un conto stampato sotto «Crediti v/clienti». Non decide la sigla SBF: «Banca Alfa SBF» fra i
     depositi bancari è un conto di banca e resta liquidità.
+  - `_da_regola`, il fondo che svaluta il magazzino stampato nel passivo: rettifica le rimanenze (`sp05`), prima ancora
+    di chiedere al modello, che non aveva questa scelta e lo toglieva dalle immobilizzazioni materiali.
   - `acconti_fra_gli_altri_debiti`: i conti sotto il mastro degli acconti ricevuti (D.6) vanno in `sp16g`, mai fra i
     fornitori.
 - **il lettore prima del parser delle situazioni contabili** (`IMPORT_LETTORE_PRIMA`, **acceso per default** dal

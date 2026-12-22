@@ -252,3 +252,20 @@ def test_il_percorso_di_legge_stampato_vince_sul_mastro_di_servizi():
     f = _costo("a", "Oneri bancari", "COSTI PER SERVIZI")
     out, scelte = spese_bancarie_nei_servizi([f], {"a": Classe("ce15", None, "legale")})
     assert out["a"].macro == "ce15" and not scelte
+
+
+def test_il_fondo_svalutazione_magazzino_rettifica_le_rimanenze():
+    from importers.lettore.classifica import _da_regola
+    k = _da_regola(_conto_sp("a", "FONDO SVALUTAZIONE MAGAZZINO MATERIE PRIME", "R", "FONDI RISCHI"))
+    assert (k.macro, k.dettaglio, k.rettifica) == ("sp05", "sp05a", "SPA.C.I.F")
+    assert _da_regola(_conto_sp("b", "F.DO OBSOLESCENZA MAGAZZINO", "R")).macro == "sp05"
+    for altro in ("FONDO SVALUTAZIONE CREDITI", "FONDO AMM. ATTREZZATURE DI MAGAZZINO", "FONDO RISCHI DIVERSI"):
+        assert _da_regola(_conto_sp("c", altro, "R")) is None, altro
+    # la foglia toglie dalle rimanenze, e i due lati tornano
+    foglie = [_conto_sp("m", "Rimanenze materie prime", "L"), _conto_sp("f", "FONDO SVALUTAZIONE MAGAZZINO MATERIE", "R"),
+              _conto_sp("c", "Capitale sociale", "R")]
+    foglie[0] = Foglia("m", "Rimanenze materie prime", "", "L", "SP", D("50.00"), None, ())
+    foglie[2] = Foglia("c", "Capitale sociale", "", "R", "SP", D("40.00"), None, ())
+    comp = componi(foglie, {"m": Classe("sp05", "sp05a", "modello"), "f": _da_regola(foglie[1]),
+                            "c": Classe("sp11", None, "modello")}, [])
+    assert comp.bs["sp05a_materie_prime"] == D("40.00") and comp.bs["sp05_rimanenze"] == D("40.00")

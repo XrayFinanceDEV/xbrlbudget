@@ -166,6 +166,12 @@ _RISULTATO_PRECEDENTE = re.compile(
     r"\b(?:DIFFERENZ[AE]|UTIL[EI]|PERDIT[AE]|RISULTAT[OI]|AVANZO|DISAVANZO)\b.*\bESERC\w*\.?\s+PRECEDENT")
 
 
+# Un fondo che svaluta il magazzino («FONDO SVALUTAZIONE MAGAZZINO», «F.DO OBSOLESCENZA RIMANENZE») stampato nel passivo
+# rettifica le rimanenze (C.I). Fra le rettifiche proposte al modello non c'e', e il modello lo toglieva dalle
+# immobilizzazioni materiali: totali giusti, rimanenze e immobilizzazioni sbagliate (ba03f444, dicembre 2026).
+_FONDO_MAGAZZINO = re.compile(rf"{_TESTA_FONDO}.*(?:\bSVAL|\bOBSOL|\bDEPREZZ).*(?:MAGAZZ|RIMANENZ|\bMERCI\b|SCORTE)")
+
+
 def _da_regola(f: Foglia) -> Classe | None:
     """La classe che il nome decide senza modello: il risultato di un esercizio precedente nello SP (sp12g), dal
     passivo come conto del netto, dall'attivo come netto in diminuzione. Il lato resta quello della colonna.
@@ -174,7 +180,11 @@ def _da_regola(f: Foglia) -> Classe | None:
     if (f.sezione == "SP" and _lato_colonna(f) == "R" and "sp03.F" in tavola.rettifiche_ammesse("R")
             and variazione_fondo_senza_famiglia(f.etichetta or "")):
         return _classe("sp03.F", "regola")
-    if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search((f.etichetta or "").upper()):
+    nome = (f.etichetta or "").upper()
+    if f.sezione == "SP" and _lato_colonna(f) == "R" and _FONDO_MAGAZZINO.search(nome):
+        dettaglio = "sp05a" if "MATERIE" in nome else "sp05d" if re.search(r"PRODOTTI\s+FINITI|\bMERCI\b", nome) else None
+        return Classe("sp05", dettaglio, "regola", rettifica="SPA.C.I.F")
+    if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search(nome):
         return None
     lato = _lato_colonna(f)
     if lato == "R" and "sp12" in _ammesse(f):

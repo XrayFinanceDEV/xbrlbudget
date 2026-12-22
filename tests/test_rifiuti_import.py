@@ -14,6 +14,8 @@ def test_i_messaggi_dei_rifiuti_hanno_la_loro_categoria():
                       "schema di bilancio IV-CEE") == "riepilogo"
     assert _categoria("Il documento è una scansione contabile, ma l'OCR non ha ricostruito in modo affidabile "
                       "colonne, gerarchie e totali.") == "scansione"
+    assert _categoria("Il documento è una scansione contabile: il testo è stato ricostruito con l'OCR, ma lo "
+                      "Stato Patrimoniale letto non quadra di €10,00") == "scansione"
     assert _categoria("Failed to import PDF: PDF e' un'immagine: la vision richiede ANTHROPIC_API_KEY") == "scansione"
     assert _categoria("Nessun dato estratto dal documento: lo Stato Patrimoniale risulta vuoto (Totale Attivo "
                       "pari a zero).") == "non_bilancio"

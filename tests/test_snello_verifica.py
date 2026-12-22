@@ -336,3 +336,21 @@ def test_misura_con_grezzo_perdita_stampata_nel_lato_attivo():
     m2 = misura(bs, ce, stampati, forma="bilancio",
                 grezzo={"attivo": D("290168.27"), "passivo": D("341299.18")})
     assert m2["scarto_stampati"] == D("10000.00")
+
+
+def test_intestazione_di_lato_con_le_celle_una_per_riga_si_legge_sulla_colonna_del_saldo(tmp_path):
+    """Dicembre 2026 (`totali-stampati-colonna-sbagliata`): «STATO PATRIMONIALE ATTIVO» seguita dagli importi di saldo
+    iniziale, dare, avere e saldo finale, uno per riga nel testo. Con la regola di colonna si legge il saldo finale;
+    senza, il primo numero (il saldo iniziale), come sempre."""
+    doc = fitz.open()
+    page = doc.new_page()
+    y = 50
+    for riga in ("STATO PATRIMONIALE ATTIVO", "1.000,00", "4.000,00", "3.500,00", "1.500,00", "B) IMMOBILIZZAZIONI",
+                 "STATO PATRIMONIALE PASSIVO", "800,00", "2.000,00", "2.700,00", "1.500,00", "A) PATRIMONIO NETTO"):
+        page.insert_text((50, y), riga)
+        y += 20
+    pdf = str(tmp_path / "c.pdf")
+    doc.save(pdf)
+    assert totali_stampati(pdf, regola={"n": 4, "k": 3}) == {"totale_attivo": D("1500.00"),
+                                                              "totale_passivo": D("1500.00")}
+    assert totali_stampati(pdf) == {"totale_attivo": D("1000.00"), "totale_passivo": D("800.00")}

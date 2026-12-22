@@ -42,6 +42,18 @@ Invece: ogni candidato confine viene **validato operativamente**, rieseguendo la
 righe. Vince quello che **massimizza il bilanciamento delle righe con descrizione sui due lati**;
 a parità, il più vicino al centro robusto della pagina. Se nessuno è valido → si usa il centro.
 
+**Il confine non taglia una didascalia** (`detail_enrichment._confine_fuori_dalle_didascalie`, giro di dicembre
+2026, causa «subtotali-sommati-alle-foglie»). Il candidato sta sul centro dei codici del lato destro, ma i titoli dei
+gruppi senza codice cominciano più a sinistra: «Patrimonio netto» perdeva «Patrimonio» a favore del lato sinistro e
+«Totale ricavi» diventava «ricavi», un totale stampato non più riconosciuto come tale e letto come un conto (i ricavi
+contati esattamente due volte). Su una riga di conto del lato destro (con un importo a destra del confine), due
+parole a meno di uno spazio ai due lati del confine, o una parola a cavallo, spostano il confine all'inizio di quella
+didascalia; lo spostamento non passa mai un importo da un lato all'altro, altrimenti il confine resta dov'era. Vale
+anche per il confine ereditato dalla pagina prima, rifatto sulle didascalie di ogni pagina. Se, spostato, a sinistra
+non resta alcun importo, la pagina non ha due lati e si legge a sezione unica (`T`): le pagine di soli costi di una
+contrapposta, dove il confine della pagina prima cadeva dentro le descrizioni e mandava gli importi da una parte e le
+descrizioni dall'altra.
+
 ### Il secondo passaggio, per le righe senza codice
 
 Alcune verifiche a due colonne sono pulitissime e non hanno codice conto: la riga è
@@ -123,6 +135,12 @@ Due trappole codificate:
   RICERCA nei materiali (budget_210).
 - Nella tabella delle regole **`IMMAT` deve precedere `MATER`**, perché "IMMATERIALI" contiene
   la sottostringa "MATER".
+- **Il fondo di famiglia abbreviato va dove va il suo lordo** (giro 2 di dicembre 2026, lotto D):
+  il mastro «IMMOBILIZZAZIONI IMMATERIALI» cade sul dettaglio `sp02g` per la parola `IMMATERIAL`, e il
+  suo fondo stampato «F/AMM IMMOBILIZZAZIONI IMMAT.» deve cadere sullo stesso dettaglio
+  (`_sp02_detail_field`: «IMMAT» a parola intera, mai «IMMATRICOLAZIONE»; la copia in
+  `lettore/_ereditati.py` segue). *Se si ignora:* il fondo si netta sull'aggregato e non sul
+  dettaglio, che resta lordo: gerarchia di `sp02` incoerente e «da rivedere» su un foglio che quadra.
 
 ### Fondo svalutazione: quando si netta e quando no
 
@@ -259,25 +277,47 @@ La formulazione è scelta perché dà:
 Ordine di prelievo: altri debiti (dove atterrano i fondi misclassificati) → tributari → altri a
 lungo, ciascuno specchiato sull'aggregato. Floor a zero ovunque.
 
-### Immobilizzazione netta negativa: vietata
+### Immobilizzazione negativa: resta com'è stampata (dal 2026-12-22)
 
-Il netto è sempre clampato a zero. Un fondo non può eccedere il proprio lordo: un netto negativo
-è **sempre** una misclassificazione (budget_330/365/435), e un attivo negativo non è mai un
-valore IV-CEE valido.
+Decisioni del proprietario del 2026-12-22, che sostituiscono il vecchio divieto (il netto clampato a
+zero, l'eccedenza come sbilancio dichiarato):
 
-Specularmente, la riduzione dell'ancora è cappata ai lordi presenti: un fondo senza il suo
-asset non deve restringere l'ancora.
+- **Immobilizzazioni finanziarie (B.III) stampate negative** (un deposito o una caparra ricevuti
+  registrati fra le immobilizzazioni con saldo avere): `sp04` e il suo dettaglio restano negativi come
+  sono stampati. Non sono un fondo oltre il costo, quindi nemmeno un dettaglio negativo di B.III dentro
+  un aggregato positivo lascia il solo totale.
+- **Immobilizzazioni nette negative nel loro insieme** (il fondo supera il costo e il documento stampa,
+  o i suoi conti danno, il netto negativo): `sp02`/`sp03` restano negativi, **dettagli compresi**, che
+  sommano all'aggregato.
 
-Quando è il **documento** a stampare un fondo più grande del costo storico (budget_1452: fondi
-degli immateriali 1.086,25 su un lordo di 1.000), il clamp resta giusto e l'eccedenza resta
-sbilancio dichiarato, mai spostata altrove. L'importatore la dichiara in
-`diag["immobilizzazioni_negative_tagliate"]` e l'utente legge l'avviso «FONDO OLTRE IL COSTO
-STORICO», che nomina il campo e l'eccedenza (`pdf_importer._avvisi_fondi_snello`): prima vedeva
-solo un generico «bilancio sbilanciato di 86,25».
+L'utente legge sempre «IMMOBILIZZAZIONI NEGATIVE (esercizio | esercizio precedente)» con l'importo e la
+causa abituale (`import_pdf/verdetti.avvisi_immobilizzazioni_negative`, chiamata da `pdf_importer` sul
+foglio che si salva: vale per ogni lettore), e la corregge in Rettifiche prima del previsionale (decisione del
+proprietario 2026-12-22: il motore non gestisce immobilizzazioni negative, e non le gestirà), riclassificandola
+come debito o spostando il fondo sul cespite giusto. Si dichiara in `diag["immobilizzazioni_negative"]` (`[[campo, importo]]`,
+sempre presente: `conti._immobilizzazioni_negative`, copia `_ereditati.immobilizzazioni_negative`) e fra
+le anomalie del report. Prima il taglio lasciava uno sbilancio grande quanto il negativo stampato: un
+B.III negativo per più di metà dell'attivo faceva rifiutare la lettura come «non riuscita» su un documento che quadra al
+centesimo con quel negativo.
+
+Dove si applica: `conti.py` (lettura del modello), il lettore (`componi`), la situazione contabile a
+sezioni contrapposte (`best_effort_estrazione`, prima azzerava `sp02`/`sp03`/`sp04`) e `build_iv_cee`
+dei parser di layout (che prima azzerava aggregato e dettagli; con l'aggregato positivo nulla cambia,
+e la riduzione dell'ancora conta allora tutto il fondo). Restano col vecchio taglio solo i percorsi
+dell'importatore classico (`contra.net_contra_accounts`, il riscatto vision `build_sp_from_vision`).
+
+A valle un negativo non rompe la quadratura né la gerarchia (somme con segno) e non rende l'anno
+inaffidabile; gli indici di copertura delle immobilizzazioni escono negativi o gonfiati. Il
+previsionale non lo gestisce ancora: un `sp02`/`sp03` negativo in apertura produce un ammortamento
+negativo il primo anno (`projection_common.ammortamento_categoria`), e un `sp04` negativo si porta a
+zero (`forecast_engine`, `max(ZERO, …)`) con la differenza in cassa — da correggere in Rettifiche prima
+del previsionale.
 
 ### Sotto-voce di immobilizzazione negativa: resta solo il totale (dal 2026-12-21)
 
-Un documento può stampare **negativa una sotto-voce** di immobilizzazioni con l'aggregato positivo
+Vale per B.I e B.II con l'aggregato **positivo** (dal 2026-12-22 B.III e un'immobilizzazione negativa
+nel suo insieme restano come sono stampate, sezione sopra). Un documento può stampare **negativa una
+sotto-voce** di immobilizzazioni con l'aggregato positivo
 (SUP-18, #68: «2) Impianti e macchinario» col fondo oltre il costo, dentro un «Totale
 Immobilizzazioni materiali» positivo). Il totale è giusto e si tiene com'è stampato; la sotto-voce
 negativa non è una voce IV-CEE valida. Decisione del proprietario: l'aggregato si salva **solo come
@@ -290,6 +330,21 @@ sommavano più dell'aggregato, la gerarchia risultava incoerente e il previsiona
 Ripartire il negativo sugli altri dettagli inventerebbe una ripartizione che nessuno ha letto.
 Si dichiara in `diag["immobilizzazioni_solo_totale"]` (`[[aggregato, [dettagli negativi]]]`) e
 l'utente legge «IMMOBILIZZAZIONI SENZA DETTAGLIO»; il dettaglio, se serve, si ripartisce in Rettifiche.
+
+### Variazione del fondo ammortamento che non nomina il cespite (dal 2026-12-22)
+
+Una situazione infrannuale stampa spesso la contropartita delle quote d'ammortamento stimate come un
+solo conto del passivo, «VARIAZ.FONDO AMM.TO AL 31/10», che non dice di quale cespite. Decisione del
+proprietario: va sulla **categoria di immobilizzazioni con l'importo più grande**, della stessa colonna
+e dello stesso anno (il dettaglio più grande; senza dettagli, la macro più grande fra immateriali e
+materiali). La riconosce una regola sola, `situazione_contabile.regole._variazione_fondo_senza_famiglia`
+(«VARIAZ»/«VAR.» + fondo + «AMM», senza famiglia di cespite né «materiali»/«immateriali»; copia in
+`lettore/_ereditati.py`). La applicano il lettore (la classe dal nome, `classifica._da_regola`, senza
+modello; la categoria in `componi._abbina_fondi`, scelta «categoria piu' grande»), `conti.py` sulla
+lettura del modello (`diag["variazioni_fondo"]`, anche quando il modello la mette fra i debiti), la
+situazione contabile a sezioni contrapposte e `build_iv_cee`, qualunque cosa dicano le loro parole chiave.
+Prima il lettore la lasciava senza classe (massa non classificata, lettura non adottata), le contrapposte
+la mettevano sulle materiali per ripiego e `build_iv_cee` fra i debiti.
 
 ### L'applicazione è atomica
 
@@ -606,6 +661,16 @@ Ora quell'importo finisce in `sp12` (utili/perdite portati a nuovo). Tre vincoli
 Le righe si raggruppano per posizione fisica, perché didascalia e importo stanno su due linee di
 base diverse (~2 pt). Il tutto resta dietro entrambi i cancelli di auto-validazione, quindi non può
 applicare valori sbagliati a un file che già quadra. Test: `tests/test_prior_result_in_pn.py`.
+
+**Il dettaglio `sp12g` non lascia la famiglia a metà** (giro 2 di dicembre 2026, lotto D). Il
+best-effort a sezioni contrapposte scrive le riserve sul solo aggregato `sp12`; il risultato
+precedente va anche nel dettaglio `sp12g` (`_prenota_risultato_precedente`, per le tre vie: footer,
+risultato ricostruito, conto di risultato dentro il totale passività). Prima le riserve sospese vanno
+nel secchio convenzionale `sp12e` (`iv_cee_hierarchy.residual_bucket`), la stessa allocazione che la
+chiusura dei residui (`residual_finalization`) farebbe con l'aggregato positivo. *Se si ignora:* una
+perdita pregressa che porta `sp12` sotto zero lascia una famiglia negativa a dettaglio parziale, che
+la chiusura dei residui per regola non alloca: gerarchia incoerente, «da rivedere», su un foglio che
+quadra. Test: `tests/test_utile_anno_prima_fra_i_conti.py`.
 
 ## 8. I quindici divieti
 

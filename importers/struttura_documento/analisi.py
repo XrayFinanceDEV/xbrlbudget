@@ -10,8 +10,11 @@ import time
 from dataclasses import dataclass, field
 
 from importers.bilancio_classifier import ROUTE_IVCEE, ROUTE_TRIAL
-from importers.struttura_documento.mappa import (MAX_PAGINE_CONTINUAZIONE, MIN_IMPORTI, NOTA_INTEGRATIVA,
-                                                 _apre_sezione_nuova, _importi_pagina, _testo_di_testa, pagina_continua_prospetto,
+from importers.struttura_documento.mappa import (MASSIMO_PAROLE_SEZIONE_CONFINE, MASSIMO_RIGHE_SEZIONE_CONFINE,
+                                                 MAX_PAGINE_CONTINUAZIONE, MIN_IMPORTI, NOTA_INTEGRATIVA,
+                                                 _NUM_CONTINUAZIONE, _SEZIONI_CONFINE,
+                                                 _apre_sezione_nuova, _importi_pagina, _ricompatta_lettere_spaziate,
+                                                 _testo_di_testa, pagina_continua_prospetto,
                                                  e_xbrl_di_legge, mappa_documento, mappa_xbrl)
 
 SCHEMI_CONTI = {"piano_dei_conti_gerarchico", "elenco_piatto"}
@@ -69,13 +72,18 @@ class Struttura:
     # ruling ha pagine_dettaglio che sono tabelle di nota integrativa vere, non macro-voci, e
     # non deve vederle nel prompt macro di import_snello.
     macro_include_dettaglio: bool = False
+    # Le pagine che la vision aveva dato come dettaglio e che la struttura ha assorbito come coda del
+    # prospetto (dicembre 2026): ora stanno fra le pagine SP/CE, e il recupero dei dettagli le vede
+    # ancora come prima (``pagine_dettagli``). Restano anche in ``pagine_dettaglio`` solo con
+    # ``macro_include_dettaglio``, dove prima entravano nella lettura di entrambe le sezioni.
+    pagine_dettaglio_assorbite: list[int] = field(default_factory=list)
 
     def pagine_macro(self) -> set[int] | None:
         pagine = set(self.pagine_sp) | set(self.pagine_ce)
         return pagine or None
 
     def pagine_dettagli(self) -> set[int] | None:
-        pagine = set(self.pagine_sp) | set(self.pagine_dettaglio)
+        pagine = set(self.pagine_sp) | set(self.pagine_dettaglio) | set(self.pagine_dettaglio_assorbite)
         return pagine or None
 
     def report(self) -> dict:
@@ -98,6 +106,7 @@ class Struttura:
                 "schemi": schemi, "tipi_pagina": tipi,
                 "pagine_sp": self.pagine_sp, "pagine_ce": self.pagine_ce,
                 "pagine_dettaglio": self.pagine_dettaglio,
+                "pagine_dettaglio_assorbite": self.pagine_dettaglio_assorbite,
                 "chiamate_vision": self.chiamate_vision, "secondi": round(self.secondi, 1),
                 "modo": self.modo, "colonne_sp": self.colonne_sp, "colonne_ce": self.colonne_ce,
                 "intestazioni_sp": self.intestazioni_sp, "intestazioni_ce": self.intestazioni_ce,
@@ -186,6 +195,30 @@ def _riclassificato_con_captions_legali(prospetti: list[dict], pdf: str | None) 
     return _porta_captions_legali_con_totali(pdf)
 
 
+def _profilo_schema_di_legge(pdf: str | None) -> bool:
+    """Vero quando il profilo deterministico del lettore (``profilo_pdf``, solo testo e geometria, nessun
+    modello) dice «schema»: abbastanza voci di legge e quasi nessuna riga con importi aperta da un codice conto.
+    Uno schema di legge, a una colonna o con le comparative, che la vision vota «riclassificato» o «piano dei
+    conti» (dicembre 2026: tre copie dello stesso bilancio CEE ordinario, schemi a mano, schemi con una colonna
+    «Dettaglio»): letto in modo «conti», voce, scadenze, sottovoci e «Totale …» dello stesso percorso si
+    sommavano tutte, e i totali stampati, che in modo «legge» decidono, non entravano. Senza ``pdf``, o se il
+    profilo fallisce, nessun verdetto: resta il voto."""
+    if not pdf:
+        return False
+    try:
+        from importers.lettore.righe import profilo_pdf
+        return profilo_pdf(pdf).tipo == "schema"
+    except Exception:  # noqa: BLE001 - un profilo che non si legge non decide nulla
+        return False
+
+
+def _vota(m: dict) -> bool:
+    """Le pagine che votano lo schema: i prospetti, tranne una pagina che la vision aveva dato come dettaglio e
+    che la struttura ha assorbito come continuazione (``assorbita_da``): prima dell'assorbimento non votava, e
+    non deve cominciare a farlo con lo schema del blocco, che ne moltiplicherebbe il voto."""
+    return m.get("tipo_pagina") in TIPI_SP | TIPI_CE and m.get("assorbita_da") != "dettaglio_conti"
+
+
 def modo_da_mappe(mappe: list[dict], *, route_hint: str | None = None, pdf: str | None = None) -> str:
     """"conti" quando lo schema prevalente e' un elenco di conti (compreso il "riclassificato
     con codici IVCEE": un elenco analitico per mastro, non uno schema di legge sintetico), o
@@ -205,9 +238,15 @@ def modo_da_mappe(mappe: list[dict], *, route_hint: str | None = None, pdf: str 
     Totale attivo = B+C+...) puo' restare irrisolta (diagnosi AMBIENTA, causa radice #2). Gli
     8 file del banco 26/09 che hanno motivato "riclassificato -> conti" (fix round 1, Task
     lotto-b) NON portano quelle colonne comparative con totali: restano "conti" come prima,
-    l'eccezione non li tocca. Senza ``pdf`` (il default) il comportamento e' quello di sempre."""
-    prospetti = [m for m in mappe if m.get("tipo_pagina") in TIPI_SP | TIPI_CE]
+    l'eccezione non li tocca. Senza ``pdf`` (il default) il comportamento e' quello di sempre.
+
+    Prima del voto, il profilo deterministico del lettore (dicembre 2026): se dice «schema»
+    (``_profilo_schema_di_legge``), il documento e' uno schema di legge e il modo e' «legge», qualunque sia il
+    voto della vision, che sulla stessa pagina non e' stabile fra due esecuzioni."""
+    prospetti = [m for m in mappe if _vota(m)]
     if not prospetti:
+        return "legge"
+    if _profilo_schema_di_legge(pdf):
         return "legge"
     n = len(prospetti)
     schemi_conti_modo = SCHEMI_CONTI_MODO
@@ -291,7 +330,7 @@ def _ruoli_dalle_intestazioni(ruoli: list[str], intestazioni: list[str]) -> list
 
 
 def route_da_mappe(mappe: list[dict]) -> str | None:
-    prospetti = [m for m in mappe if m.get("tipo_pagina") in TIPI_SP | TIPI_CE]
+    prospetti = [m for m in mappe if _vota(m)]
     conti = sum(1 for m in prospetti if m.get("schema") in SCHEMI_CONTI)
     legge = sum(1 for m in prospetti if m.get("schema") in SCHEMI_LEGGE)
     if conti > legge:
@@ -320,13 +359,56 @@ def pagine_tabelle_nota(pdf: str) -> list[int]:
     return sorted(out)
 
 
+# Una didascalia di legge enumerata a inizio riga: «D) Debiti», «12) Debiti tributari», «II - Crediti»,
+# «b) oneri sociali», «11-bis) ...». Una riga di conto («901001 VENDITE») non lo e'.
+_VOCE_ENUMERATA = re.compile(
+    r"^\s*(?:[A-E]|[IVX]{1,4}|\d{1,2}(?:\s*-?\s*(?:bis|ter|quater))?|[a-e])\s*(?:\)|\s-\s)\s*\S", re.I)
+_MIN_VOCI_ENUMERATE = 3
+# La chiusura di un lato stampata con il suo importo: dopo, la pagina seguente non e' piu' la sua coda.
+_CHIUSA_SP = re.compile(r"^\s*totale\s+(?:del\s+)?passiv", re.I)
+_CHIUSO_CE = re.compile(
+    r"^\s*(?:\d{1,2}\)\s*)?(?:utile|perdita|risultato)\b(?!.*\bprima\b).*\b(?:esercizio|periodo)\b", re.I)
+
+
+def _voci_enumerate(testo: str) -> int:
+    return sum(1 for r in testo.splitlines() if _VOCE_ENUMERATA.match(r))
+
+
+def _chiude_il_lato(testo: str, tipo: str) -> bool:
+    """La pagina stampa la chiusura del suo lato con l'importo sulla stessa riga o subito sotto: «Totale
+    passivo 360.000,00» per lo SP, «21) Utile (perdita) dell'esercizio 12.000» per il CE. Un «Totale passivo»
+    in testa alla pagina, senza importo vicino (un indice di colonna), non chiude nulla."""
+    rx = _CHIUSA_SP if tipo == "prospetto_sp" else _CHIUSO_CE if tipo == "prospetto_ce" else None
+    if rx is None:
+        return False
+    righe = [r for r in testo.splitlines() if r.strip()]
+    return any(rx.match(r) and any(_IMPORTO.search(x) for x in righe[k:k + 3]) for k, r in enumerate(righe))
+
+
+def _continua_da_dettaglio(pagina, tipo: str, precedente) -> bool:
+    """Una pagina che la vision ha dato come "dettaglio_conti" e' la coda del prospetto aperto quando ne ha
+    gli importi (``pagina_continua_prospetto``), non apre una sezione diversa, porta didascalie di legge
+    enumerate (non soltanto righe di conto) e la pagina prima non ha gia' chiuso il lato (dicembre 2026: i
+    debiti 12)-14) con «TOTALE PASSIVO» a p.4, la coda del CE con il risultato a p.7, dietro una pagina di
+    dettaglio; nessuna delle due la leggeva nessuno)."""
+    testo = pagina.get_text()
+    return (pagina_continua_prospetto(pagina, tipo) and not _apre_sezione_nuova(pagina)
+            and _voci_enumerate(testo) >= _MIN_VOCI_ENUMERATE
+            and not _chiude_il_lato(precedente.get_text(), tipo))
+
+
 def _assorbi_continuazioni_perse(mappe: list[dict], pdf: str) -> list[dict]:
     """Una pagina che la vision ha lasciato "nota_o_testo" (mai vista perche' filtrata per pochi
     importi, o vista e classificata cosi') e' la continuazione del prospetto aperto se ha importi
     veri, segue subito una o piu' pagine dello stesso prospetto (SP o CE) e il suo testo non apre
     una sezione diversa — stesso meccanismo di `mappa_xbrl` per il ramo xbrl (Task lotto-b, fix 6b,
     diagnosi budget_972/614/158: pagine di continuazione del CE con importi veri, mai incluse).
-    Al massimo MAX_PAGINE_CONTINUAZIONE pagine di fila."""
+    Al massimo MAX_PAGINE_CONTINUAZIONE pagine di fila.
+
+    Anche una pagina "dettaglio_conti" puo' esserlo (``_continua_da_dettaglio``), e la catena la
+    attraversa: una "nota_o_testo" dopo una pagina di dettaglio assorbita continua lo stesso prospetto.
+    La pagina assorbita da un dettaglio porta ``assorbita_da``: resta fra le pagine di dettaglio e non
+    vota lo schema (``_vota``)."""
     import fitz
     out = list(mappe)
     with fitz.open(pdf) as doc:
@@ -338,10 +420,16 @@ def _assorbi_continuazioni_perse(mappe: list[dict], pdf: str) -> list[dict]:
                 tipo = out[i]["tipo_pagina"]
                 schema = out[i].get("schema")
                 j, assorbite = i + 1, 0
-                while (j < n and assorbite < MAX_PAGINE_CONTINUAZIONE and j < len(pagine)
-                       and out[j].get("tipo_pagina") == "nota_o_testo"
-                       and pagina_continua_prospetto(pagine[j], tipo)
-                       and not _apre_sezione_nuova(pagine[j])):
+                while j < n and assorbite < MAX_PAGINE_CONTINUAZIONE and j < len(pagine):
+                    da = out[j].get("tipo_pagina")
+                    if da == "nota_o_testo":
+                        ok = pagina_continua_prospetto(pagine[j], tipo) and not _apre_sezione_nuova(pagine[j])
+                    elif da == "dettaglio_conti":
+                        ok = _continua_da_dettaglio(pagine[j], tipo, pagine[j - 1])
+                    else:
+                        ok = False
+                    if not ok:
+                        break
                     # Lo schema della pagina assorbita e' quello del blocco, non quello stantio
                     # che portava da "nota_o_testo" (il default di una pagina mai vista dalla
                     # vision, o una classificazione ormai superata): altrimenti voterebbe ancora
@@ -349,6 +437,8 @@ def _assorbi_continuazioni_perse(mappe: list[dict], pdf: str) -> list[dict]:
                     # stesso comportamento gia' in mappa_xbrl per il ramo xbrl).
                     out[j] = {**out[j], "tipo_pagina": tipo, "continuazione": True,
                               "sezioni": out[i].get("sezioni", []), "schema": schema}
+                    if da == "dettaglio_conti":
+                        out[j]["assorbita_da"] = da
                     assorbite += 1
                     j += 1
                 i = j if assorbite else i + 1
@@ -358,8 +448,22 @@ def _assorbi_continuazioni_perse(mappe: list[dict], pdf: str) -> list[dict]:
 
 
 _TITOLO_SEZIONE_SP = re.compile(r"^\s*stato\s+patrimoniale\b", re.I | re.M)
-_TITOLO_SEZIONE_CE = re.compile(r"^\s*conto\s+economico\s*$", re.I | re.M)
+# Il CE si apre col suo titolo su una riga sua, oppure, senza titolo, con la prima voce di legge
+# «A) Valore della produzione» (dicembre 2026: il CE comincia a meta' pagina sotto i conti d'ordine,
+# il titolo «Conto economico» compare solo nell'intestazione delle pagine dopo).
+_TITOLO_SEZIONE_CE = re.compile(r"^\s*conto\s+economico\s*$|^\s*a\s*\)\s*valore\s+della\s+produzione\b",
+                                re.I | re.M)
 _FINE_PROSPETTI = re.compile(r"(?i)nota\s+integrativa|rendiconto\s+finanziario")
+
+
+def _testi_pagine(pdf: str) -> dict[int, str]:
+    """Il testo di ogni pagina, riga per riga, con i titoli a lettere spaziate ricompattati
+    («S T A T O   P A T R I M O N I A L E» -> «STATO   PATRIMONIALE», come fa gia' la mappa per i
+    blocchi): i titoli stampati cosi' decidono le pagine come gli altri. Gli importi non cambiano."""
+    import fitz
+    with fitz.open(pdf) as doc:
+        return {n: "\n".join(_ricompatta_lettere_spaziate(r) for r in doc[n - 1].get_text().splitlines())
+                for n in range(1, doc.page_count + 1)}
 
 
 def _pagine_dai_titoli(pagine_sp: list[int], pagine_ce: list[int],
@@ -369,7 +473,11 @@ def _pagine_dai_titoli(pagine_sp: list[int], pagine_ce: list[int],
     pagine: SP [3, 5] e CE [1, 6, 9, 12, 13, 14] dalla vision, titoli a p.1, p.6 e p.9). Lo SP
     va dal primo titolo dello SP fino al titolo del CE (compresa quella pagina se il titolo non
     sta in testa), il CE dal suo titolo fino all'ultima pagina con importi prima della nota
-    integrativa. Senza contraddizione, o senza titoli con importi, decide la vision."""
+    integrativa. Senza contraddizione, o senza titoli con importi, decide la vision.
+
+    Contraddice la vision anche un lato rimasto vuoto mentre il documento ne stampa il titolo con
+    importi (dicembre 2026: tre pagine di SP date tutte al CE, nessuna pagina SP, il passivo non lo
+    leggeva nessuno). Un insieme vuoto resta vuoto solo se i titoli non decidono."""
     def importi(n):
         return len(_IMPORTO.findall(testi.get(n, "")))
 
@@ -379,17 +487,36 @@ def _pagine_dai_titoli(pagine_sp: list[int], pagine_ce: list[int],
     if not titoli_sp or not titoli_ce or min(titoli_ce) <= min(titoli_sp):
         return pagine_sp, pagine_ce
     a, c = min(titoli_sp), min(titoli_ce)
-    if not (any(p < c for p in pagine_ce) or any(p > c for p in pagine_sp)):
+    # Pagine con importi fra l'ultima pagina dello SP e la prima del CE che nessuna delle due letture vede
+    # (dicembre 2026, d8e9: coda dei debiti, titolo del CE a meta' pagina e prime voci del CE date per dettaglio
+    # o nota, lette da nessuno): anche questa e' una contraddizione col testo.
+    perse = bool(pagine_sp and pagine_ce and max(pagine_sp) < min(pagine_ce)
+                 and any(importi(n) >= _MIN_IMPORTI_PAGINA
+                         for n in range(max(pagine_sp) + 1, min(pagine_ce))))
+    if not (any(p < c for p in pagine_ce) or any(p > c for p in pagine_sp)
+            or not pagine_sp or not pagine_ce or perse):
+        return pagine_sp, pagine_ce
+    if (not pagine_sp or not pagine_ce) and a not in set(pagine_sp) | set(pagine_ce):
+        # Con un lato solo dalla vision, il primo titolo dello SP deve stare su una pagina che la vision ha
+        # visto come prospetto: un «Stato patrimoniale riclassificato» in una relazione di analisi, prima
+        # del bilancio in allegato, non apre lo SP.
         return pagine_sp, pagine_ce
     sp = [n for n in range(a, c) if importi(n) >= _MIN_IMPORTI_PAGINA]
     righe_c = [r for r in testi[c].splitlines() if r.strip()]
-    if next(i for i, r in enumerate(righe_c) if _TITOLO_SEZIONE_CE.match(r)) > 3:
+    # il titolo a capo («CONTO» / «ECONOMICO») combacia sul testo ma non su una riga sola: allora in testa
+    titolo_c = next((i for i, r in enumerate(righe_c) if _TITOLO_SEZIONE_CE.match(r)), 0)
+    if titolo_c > 3:
         sp.append(c)            # il CE si apre a meta' pagina: sopra c'e' la coda dello SP
     ce = []
     for n in range(c, max(testi) + 1):
         if importi(n) < _MIN_IMPORTI_PAGINA or (n > c and _FINE_PROSPETTI.search(testi[n])):
             break
         ce.append(n)
+        # il risultato stampato chiude il CE, e dopo vengono le note; sulla pagina dove il CE si apre
+        # conta solo cio' che sta sotto il titolo (sopra puo' esserci l'utile dello SP)
+        del_ce = "\n".join(righe_c[titolo_c:]) if n == c else testi[n]
+        if _chiude_il_lato(del_ce, "prospetto_ce"):
+            break
     return sp, ce
 
 
@@ -454,6 +581,112 @@ def _pagine_di_apertura(pagine_sp: list[int], pagine_ce: list[int],
     return sp, ce
 
 
+# La testata che il documento ripete in cima a ogni pagina di un prospetto: le prime righe, con la
+# numerazione delle pagine («Pagina 3 di 19», «Pag. 3») resa uguale per tutte. Una riga di soli importi non e'
+# testata (due pagine che cominciano entrambe con «0» non ne hanno una).
+MASSIMO_RIGHE_TESTATA = 6
+MIN_CARATTERI_TESTATA = 8
+_PAGINAZIONE = re.compile(r"\bpag(?:ina|\.)?\s*\d+(?:\s*(?:di|/)\s*\d+)?", re.I)
+_RIGA_DI_TESTATA = re.compile(r"[a-zà-ÿ]|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}", re.I)
+
+
+def _apre_un_confine(testo: str, righe_da_guardare: int) -> bool:
+    """Il testo apre una sezione diversa dai prospetti (nota integrativa, rendiconto finanziario, relazione,
+    verbale): lo stesso controllo di ``mappa._apre_sezione_nuova``, su un testo gia' estratto, oppure nomina la
+    nota integrativa o il rendiconto in qualunque punto."""
+    if _FINE_PROSPETTI.search(testo):
+        return True
+    righe = [r.strip().casefold() for r in testo.splitlines() if r.strip()][:righe_da_guardare]
+    return any(len(r.split()) <= MASSIMO_PAROLE_SEZIONE_CONFINE and r.startswith(_SEZIONI_CONFINE) for r in righe)
+
+
+def _apertura_libera(pagine: list[int], altre: list[int], testi: dict[int, str], titolo: re.Pattern) -> list[int]:
+    """La pagina subito prima della prima pagina di una sezione, che la vision non ha dato a nessuna delle due
+    (dicembre 2026, 845c: «Stato Patrimoniale» / «Attivo» con le immobilizzazioni in pagina 1, data per
+    nota o testo; lo SP partiva da pagina 2 e la B) non la leggeva nessuno), apre la sezione quando porta il
+    titolo della sezione su una riga sua, almeno ``_MIN_IMPORTI_PAGINA`` importi sotto il titolo, e non e' una
+    nota ne' apre un'altra sezione."""
+    if not pagine:
+        return pagine
+    p = min(pagine) - 1
+    testo = testi.get(p, "")
+    if p < 1 or p in altre or not testo:
+        return pagine
+    m = titolo.search(testo)
+    if (m and len(_IMPORTO.findall(testo[m.end():])) >= _MIN_IMPORTI_PAGINA
+            and not _apre_un_confine(testo, MASSIMO_RIGHE_SEZIONE_CONFINE + MASSIMO_RIGHE_TESTATA)):
+        return sorted(set(pagine) | {p})
+    return pagine
+
+
+def _pagine_di_apertura_libere(pagine_sp: list[int], pagine_ce: list[int],
+                               testi: dict[int, str]) -> tuple[list[int], list[int]]:
+    sp = _apertura_libera(pagine_sp, pagine_ce, testi, _TITOLO_SP)
+    ce = _apertura_libera(pagine_ce, sp, testi, _TITOLO_CE)
+    return sp, ce
+
+
+def _testata(testo: str) -> list[str]:
+    righe = []
+    for r in testo.splitlines():
+        r = " ".join(_PAGINAZIONE.sub("pagina #", r).split()).casefold()
+        if not r:
+            continue
+        if not _RIGA_DI_TESTATA.search(r) or len(righe) >= MASSIMO_RIGHE_TESTATA:
+            break
+        righe.append(r)
+    return righe
+
+
+def _testata_comune(a: list[str], b: list[str]) -> list[str]:
+    comune = []
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        comune.append(x)
+    return comune if sum(len(r.replace(" ", "")) for r in comune) >= MIN_CARATTERI_TESTATA else []
+
+
+def _numeri_di_colonna(testo: str) -> int:
+    """Gli stessi token di ``mappa._numeri_continuazione`` (zeri e interi sotto 1.000 compresi), sul testo."""
+    return sum(1 for t in testo.split() if _NUM_CONTINUAZIONE.match(t))
+
+
+def _pagine_in_mezzo(pagine: list[int], altre: list[int], testi: dict[int, str],
+                     titolo_altra: re.Pattern) -> list[int]:
+    """Le pagine che stanno fra due pagine della stessa sezione sono di quella sezione (dicembre 2026, 2959: SP su
+    dodici pagine con la stessa testata, la vision ne dava quattro come nota e una come dettaglio, e una pagina di
+    soli zeri fermava la catena delle continuazioni; il passivo e meta' dell'attivo non li leggeva nessuno). Vale
+    solo se TUTTE le pagine in mezzo ripetono la testata comune alle due pagine che le racchiudono, non sono
+    dell'altra sezione, non ne portano il titolo su una riga sua, non aprono una nota o un'altra sezione e hanno
+    numeri di colonna (anche soli zeri): basta una pagina che non lo fa e il vuoto resta com'e'."""
+    sezione = sorted(set(pagine))
+    altre_set = set(altre)
+    out = set(sezione)
+    for a, b in zip(sezione, sezione[1:]):
+        if b - a < 2:
+            continue
+        testata = _testata_comune(_testata(testi.get(a, "")), _testata(testi.get(b, "")))
+        if not testata:
+            continue
+        righe_confine = len(testata) + MASSIMO_RIGHE_SEZIONE_CONFINE
+        if all(n not in altre_set
+               and _testata(testi.get(n, ""))[:len(testata)] == testata
+               and not titolo_altra.search(testi.get(n, ""))
+               and not _apre_un_confine(testi.get(n, ""), righe_confine)
+               and _numeri_di_colonna(testi.get(n, "")) >= MIN_IMPORTI
+               for n in range(a + 1, b)):
+            out.update(range(a + 1, b))
+    return sorted(out)
+
+
+def _pagine_racchiuse(pagine_sp: list[int], pagine_ce: list[int],
+                      testi: dict[int, str]) -> tuple[list[int], list[int]]:
+    sp = _pagine_in_mezzo(pagine_sp, pagine_ce, testi, _TITOLO_SEZIONE_CE)
+    ce = _pagine_in_mezzo(pagine_ce, sp, testi, _TITOLO_SEZIONE_SP)
+    return sp, ce
+
+
 def _ce_dal_titolo(pagine_sp: list[int], pagine_ce: list[int],
                    testi: dict[int, str]) -> list[int]:
     """Nessuna pagina del CE dalla vision, ma una pagina dello SP porta il titolo «Conto economico» su una riga
@@ -470,6 +703,22 @@ def _ce_dal_titolo(pagine_sp: list[int], pagine_ce: list[int],
     return pagine_ce
 
 
+def _sp_dal_titolo(pagine_sp: list[int], pagine_ce: list[int],
+                   testi: dict[int, str]) -> list[int]:
+    """Il simmetrico di ``_ce_dal_titolo``: nessuna pagina dello SP dalla vision, ma una pagina del CE porta il
+    titolo «Stato patrimoniale» su una riga sua con importi sotto: lo SP si apre li', e quella pagina e le
+    seguenti del CE sono anche pagine dello SP (``_per_sezione`` prende poi ogni lato dalla sua lettura). Con uno
+    SP gia' trovato decide la vision."""
+    if pagine_sp or not pagine_ce:
+        return pagine_sp
+    for n in sorted(pagine_ce):
+        testo = testi.get(n, "")
+        m = _TITOLO_SP.search(testo)
+        if m and len(_IMPORTO.findall(testo[m.end():])) >= _MIN_IMPORTI_PAGINA:
+            return [p for p in sorted(pagine_ce) if p >= n]
+    return pagine_sp
+
+
 def analizza_struttura(pdf: str, *, mappa_pagina_fn=None, route_hint: str | None = None) -> Struttura:
     inizio = time.monotonic()
     if e_xbrl_di_legge(pdf):
@@ -481,18 +730,28 @@ def analizza_struttura(pdf: str, *, mappa_pagina_fn=None, route_hint: str | None
     route = ROUTE_IVCEE if fonte == "xbrl_titoli" else route_da_mappe(mappe)
     pagine_sp = [m["pagina"] for m in mappe if m.get("tipo_pagina") in TIPI_SP]
     pagine_ce = [m["pagina"] for m in mappe if m.get("tipo_pagina") in TIPI_CE]
-    if pagine_sp and not pagine_ce:
-        import fitz
-        with fitz.open(pdf) as doc:
-            testi = {n: doc[n - 1].get_text() for n in range(1, doc.page_count + 1)}
+    if pagine_sp or pagine_ce:
+        # I titoli stampati correggono la vision anche quando ha dato un lato solo (dicembre 2026: tre
+        # pagine di SP tutte al CE): prima giravano solo con entrambi i lati gia' trovati.
+        testi = _testi_pagine(pdf)
         pagine_ce = _ce_dal_titolo(pagine_sp, pagine_ce, testi)
-    if pagine_sp and pagine_ce:
-        import fitz
-        with fitz.open(pdf) as doc:
-            testi = {n: doc[n - 1].get_text() for n in range(1, doc.page_count + 1)}
+        pagine_sp = _sp_dal_titolo(pagine_sp, pagine_ce, testi)
         pagine_sp, pagine_ce = _pagine_dai_titoli(pagine_sp, pagine_ce, testi)
-        pagine_sp, pagine_ce = _pagine_di_apertura(pagine_sp, pagine_ce, testi)
+        pagine_sp, pagine_ce = _pagine_di_apertura_libere(pagine_sp, pagine_ce, testi)
+        if pagine_sp and pagine_ce:
+            pagine_sp, pagine_ce = _pagine_di_apertura(pagine_sp, pagine_ce, testi)
+        # Il testo decide anche le pagine in mezzo a una sezione, che la vision non classifica in modo stabile.
+        prima = set(pagine_sp) | set(pagine_ce)
+        pagine_sp, pagine_ce = _pagine_racchiuse(pagine_sp, pagine_ce, testi)
+        racchiuse = (set(pagine_sp) | set(pagine_ce)) - prima
+    else:
+        racchiuse = set()
     prospetti = set(pagine_sp) | set(pagine_ce)
+    # Una pagina di dettaglio racchiusa in una sezione resta al recupero dei dettagli, come quelle assorbite dalla
+    # catena delle continuazioni.
+    assorbite = {m["pagina"] for m in mappe
+                 if m.get("assorbita_da") == "dettaglio_conti"
+                 or (m.get("pagina") in racchiuse and m.get("tipo_pagina") == "dettaglio_conti")}
     dettaglio = {m["pagina"] for m in mappe if m.get("tipo_pagina") == "dettaglio_conti"}
     dettaglio |= set(pagine_tabelle_nota(pdf))
     modo = modo_da_mappe(mappe, route_hint=route_hint, pdf=pdf)
@@ -511,6 +770,10 @@ def analizza_struttura(pdf: str, *, mappa_pagina_fn=None, route_hint: str | None
     # nel prompt macro, non solo nel recupero dettaglio a valle.
     prospetti_mappe = [m for m in mappe if m.get("tipo_pagina") in TIPI_SP | TIPI_CE]
     macro_include_dettaglio = con_dettaglio or _riclassificato_con_captions_legali(prospetti_mappe, pdf)
+    # Quando le pagine di dettaglio entrano nella lettura macro di entrambe le sezioni, una pagina assorbita come
+    # coda di un prospetto ci resta: prima dell'assorbimento la leggevano tutte e due, e una pagina con la coda di
+    # una sezione e l'inizio dell'altra non deve perdere la seconda.
+    dettaglio_macro = assorbite if macro_include_dettaglio else set()
     sp_col, ce_col = _colonne_di(mappe, TIPI_SP), _colonne_di(mappe, TIPI_CE)
     colonne_sp, intestazioni_sp = _colonne_vere(sp_col, ce_col)
     colonne_ce, intestazioni_ce = _colonne_vere(ce_col, sp_col)
@@ -526,9 +789,10 @@ def analizza_struttura(pdf: str, *, mappa_pagina_fn=None, route_hint: str | None
     with fitz.open(pdf) as doc:
         pagine_senza_testo = [i + 1 for i, p in enumerate(doc) if not p.get_text().strip()]
     return Struttura(fonte=fonte, route=route, pagine_sp=pagine_sp, pagine_ce=pagine_ce,
-                     pagine_dettaglio=sorted(dettaglio - prospetti), chiamate_vision=chiamate,
+                     pagine_dettaglio=sorted((dettaglio - prospetti) | dettaglio_macro), chiamate_vision=chiamate,
                      secondi=time.monotonic() - inizio, mappe=mappe, modo=modo,
                      colonne_sp=colonne_sp, colonne_ce=colonne_ce,
                      intestazioni_sp=intestazioni_sp, intestazioni_ce=intestazioni_ce,
                      pagine_senza_testo=pagine_senza_testo,
-                     macro_include_dettaglio=macro_include_dettaglio)
+                     macro_include_dettaglio=macro_include_dettaglio,
+                     pagine_dettaglio_assorbite=sorted(assorbite))

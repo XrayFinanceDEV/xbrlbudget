@@ -28,6 +28,11 @@ ETICHETTE = [
     "TOTALI DEBITI ( D )", "di cui per leasing", "Descrizione", "Pagina 3 di 8", "Crediti verso clienti", "",
     "Ris. prima delle imposte", "Diff. tra valore e costi della produzione", "Totale rett. di valore",
     "Debiti verso fornitori di", "Altri ricavi e proventi,", "Ricavi delle vendite e", "Pag. 2", "Utente: admin",
+    "T - Totale passivo", "B.I.3 Diritti di brevetto", "C.II.5-bis Crediti tributari", "A.VIII Utili (perdite)",
+    "B.9.a Salari e stipendi", "Totale B.I Immobilizzazioni immateriali", "TOTALE C) PROVENTI E ONERI FINANZIARI",
+    "E.ON Energia", "A.s.d. Sportiva",
+    "T O T A L E D) DEBITI", "T O T A L E P A S S I V O", "Totalecrediti",
+    "DIFFER. TRA VALORE E COSTI DELLA PRODUZIONE (A-B)", "23) Risultati d'esercizio",
 ]
 
 TOKEN = ["1.234", "1.234.567", "123", "1.500.000,00", "-", "(1.234)", "31/12/2025", "31-12-2025", "01/01/25", "2025",
@@ -65,6 +70,15 @@ def _costante(copia, originale, nome, modulo):
 def test_deriva_forma_strutturale():
     _uguali(e.forma_strutturale, schema_legge_generico._forma_strutturale, ETICHETTE, "forma_strutturale",
             "schema_legge_generico")
+
+
+def test_deriva_codice_puntato():
+    _uguali(e._codice_puntato, schema_legge_generico._codice_puntato, ETICHETTE, "codice_puntato",
+            "schema_legge_generico")
+    _costante(e._RE_CODICE_PUNTATO, schema_legge_generico._RE_CODICE_PUNTATO, "RE_CODICE_PUNTATO",
+              "schema_legge_generico")
+    _costante(e._RE_TOTALE_CON_CODICE, schema_legge_generico._RE_TOTALE_CON_CODICE, "RE_TOTALE_CON_CODICE",
+              "schema_legge_generico")
 
 
 def test_deriva_intestazione():
@@ -194,6 +208,8 @@ IMPORTI_FONDI = [
     {}, {"sp03b": Decimal("-200"), "sp03": Decimal("50")}, {"sp02a": Decimal("10"), "sp02g": Decimal("-5")},
     {"sp04d": Decimal("-1"), "sp06a": Decimal("-3")}, {"sp03": Decimal("-7")}, {"sp03b": Decimal("0")},
     {"sp03a": Decimal("100"), "sp03b": Decimal("-30"), "sp03c": Decimal("50")},
+    {"sp02a": Decimal("10"), "sp02d": Decimal("-30")}, {"sp04a": Decimal("50"), "sp04b": Decimal("-700")},
+    {"sp04a": Decimal("900"), "sp04b": Decimal("-200")}, {"sp03": Decimal("20"), "sp03b": Decimal("-30")},
 ]
 
 
@@ -210,13 +226,23 @@ def test_deriva_netta_fondi_negativi():
             "la correzione in importers/lettore/_ereditati.py")
 
 
-def test_deriva_clamp_immobilizzazioni_negative():
+def test_deriva_immobilizzazioni_negative():
     for bs in ({}, {"sp03_immob_materiali": Decimal("-200")}, {"sp02_immob_immateriali": Decimal("5"),
                "sp04_immob_finanziarie": Decimal("-0.5")}, {"sp06_crediti_breve": Decimal("-9")}):
         a, b = dict(bs), dict(bs)
-        assert e.clamp_immobilizzazioni_negative(a) == conti_snello._clamp_immobilizzazioni_negative(b) and a == b, (
-            f"clamp_immobilizzazioni_negative ha preso una strada diversa da import_snello.conti su {bs!r}: decidi "
+        assert e.immobilizzazioni_negative(a) == conti_snello._immobilizzazioni_negative(b) and a == b == bs, (
+            f"immobilizzazioni_negative ha preso una strada diversa da import_snello.conti su {bs!r}: decidi "
             "se portare la correzione in importers/lettore/_ereditati.py")
+
+
+def test_deriva_variazione_fondo_senza_famiglia():
+    _costante(e.VARIAZIONE_FONDO_AMM_RE, scp._VARIAZIONE_FONDO_AMM_RE, "VARIAZIONE_FONDO_AMM_RE",
+              "situazione_contabile_parser")
+    for d in DESCRIZIONI_CESPITI + ["VARIAZ.FONDO AMM.TO AL 31/10", "VAR. FONDO AMM", "VARIAZ. F.DO AMM. MATERIALI",
+                                    "VARIAZIONE FONDO AMM.TO IMPIANTI"]:
+        assert e.variazione_fondo_senza_famiglia(d) == scp._variazione_fondo_senza_famiglia(d), (
+            f"variazione_fondo_senza_famiglia ha preso una strada diversa da situazione_contabile_parser su {d!r}: "
+            "decidi se portare la correzione in importers/lettore/_ereditati.py")
 
 
 DESCRIZIONI_CESPITI = [

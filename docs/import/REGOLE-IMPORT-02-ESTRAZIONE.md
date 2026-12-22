@@ -552,6 +552,21 @@ Regole di lettura non ovvie:
   attivo circolante» era lo scostamento percentuale della riga seguente: i due totali stampati
   risultavano di pochi euro, «coerenti» fra loro, e ogni lettura giusta veniva misurata contro di
   loro.
+- **Un marcatore dentro una frase non è un totale stampato** (2026-12-22, giro di produzione di
+  dicembre, `totali_dichiarati._PROSA`): i due punti prima dell'importo e una parola subito dopo,
+  sulla stessa riga. Ogni bilancio micro ripete nella nota le soglie dell'art. 2435-ter («Totale
+  dell'attivo dello stato patrimoniale: 175.000 euro;»), e il più grande vinceva: al bilancio
+  sembrava mancare una parte dell'attivo. Il rigo di un totale stampato finisce coi suoi importi
+  («Totale attivo: 61.200» e «61.200 €» restano). Sui 133 PDF del giro cambia un solo file, quello.
+  `tests/test_totali_dichiarati_prosa.py`.
+- **Anche nei modi di legge il totale si legge sulla colonna del saldo, quando non è la prima**
+  (dicembre 2026, `totali-stampati-colonna-sbagliata`). Sulle situazioni riclassificate a quattro colonne
+  («Saldo iniziale · Dare · Avere · Saldo finale») il primo numero dopo il marcatore è il saldo iniziale. Se la
+  struttura identifica **una sola** colonna del saldo e non è la prima (`righe.regola_colonna_certa`, prima sulle
+  colonne dello SP poi su quelle del CE; quattro «saldo_finale» non ne identificano nessuna), `import_snello`
+  passa la regola di colonna anche nei modi di legge; altrimenti la chiamata resta quella di sempre. La stessa
+  regola vale per l'intestazione di lato senza «Totale» («STATO PATRIMONIALE ATTIVO» seguita dagli importi,
+  sulla stessa riga o uno per riga, `_section_heading_total`): prima prendeva il primo numero anche con la regola.
 
 ### La riconciliazione al dichiarato non muove massa
 
@@ -733,6 +748,11 @@ stessa convenzione di `residual_finalization`: massa letta, mai un plug), con un
 del proprietario: le immobilizzazioni materiali in `sp03b` impianti e macchinari, non in altri beni. Le
 assegnazioni stanno in `report['approssimazioni']` e nell'avviso «PROSPETTO SINTETICO»: l'utente le
 affina in Rettifiche.
+Un ultimo lettore che riconosce il documento e lo rifiuta lascia il motivo in `altri_lettori` (lettore, esito,
+`rifiuto`: il controllo e la didascalia o il totale che non torna), e quando si prosegue col modello il motivo
+arriva nel report, `validation_report["import_snello"]["deterministico"]["altri_lettori"]` (dicembre 2026: prima
+il report diceva solo `non_applicabile`, anche quando lo schema di legge generico si era fermato su una sola
+didascalia).
 
 **Verifica «Mastri» a 3/5 cifre** (budget_1401, Metaldecor): stesso gestionale e tracciato del «Mastri»
 a 4/8 cifre di Santini, con mastri `\d{3,4}` e conti `\d{5,8}`. Tre particolarità: un mastro con la sola
@@ -807,6 +827,20 @@ stampati. Decide quale dei due modi seguenti usare.
     variazioni delle rimanenze, incrementi o altri ricavi. È massa letta assegnata a un campo, cioè
     un fallback dichiarato, non un plug. Con le sotto-voci lette vale la regola sopra: il padre cade
     e contano le sotto-voci.
+  - **«C) Proventi e oneri finanziari» o «D) Rettifiche» stampati col solo netto vanno sulla voce del loro
+    verso** (`conti.da_coppie`, 2026-12-22, giro di produzione di dicembre). Il CE micro e abbreviato
+    stampa spesso solo il netto della sezione, senza 15-17 o 18-19: non c'è un campo per la sezione
+    intera, e il netto finiva in `non_mappati` con l'utile del CE spostato di tanto. Ora un netto
+    positivo va nei proventi (`ce14`) o nelle rivalutazioni (`ce17a`), uno negativo negli oneri
+    (`ce15`) o nelle svalutazioni (`ce17b`), e si dichiara in `diag["sezione_solo_netto"]`. È massa
+    letta a cui si dà un nome, non un tappo; con le voci della sezione lette contano loro.
+  - **La legenda nomina ogni voce che la tavola traduce** (`legenda.txt`, 2026-12-22). Mancavano
+    CE.B.9.d (trattamento di quiescenza), SPA.C.II.5 (crediti verso imprese sottoposte al controllo
+    delle controllanti), SPP.D.2 e SPP.D.11-bis: il modello non aveva un percorso da scrivere e
+    saltava la riga, senza che nemmeno `non_mappati` la vedesse.
+    `tests/test_snello_legenda_completa.py` cade se una voce degli artt. 2424-2425 che
+    `tavola.campo_di_legge` traduce non è nominata dalla legenda (lei, o una voce sopra di lei che
+    la tavola porta allo stesso campo).
   - **La stessa didascalia esclusa dal modello come totale torna voce A** (`conti.da_foglie`, 2026-11-23,
     budget_1772). Quando il modello marca «A) Valore della produzione» come totale (`X`) e nessuna sotto-voce
     A.x è stata letta, la riga è la voce A e segue la regola sopra; si dichiara in
@@ -953,9 +987,17 @@ simmetrico. Ogni segno corretto finisce in `diag["ce_segno_forzato"]`
     nulla cambia).
 - **Modo `"conti"`** (`da_foglie`). Con due colonne fisiche si vota per conteggio quale colonna è
   normale per i costi e quale per i ricavi: una foglia sulla propria colonna porta il segno letto
-  così com'è, una foglia sulla colonna dell'altra famiglia è sempre una riduzione. Con una colonna
-  sola ogni voce prende il valore assoluto. Le regole a segno libero del modo `"legge"` qui non
-  esistono.
+  così com'è, una foglia sulla colonna dell'altra famiglia è sempre una riduzione. Con due colonne
+  le regole a segno libero del modo `"legge"` qui non esistono: decide la colonna. Con una colonna
+  sola ogni voce a segno fisso prende il valore assoluto; i campi a segno libero no
+  (`conti._segno_ce_colonna_unica`, giro di dicembre 2026, slug `ce10-segno-perso`: una B.11
+  «−4.000» di uno schema letto a conti diventava un costo, e l'utile si spostava di 2× l'importo):
+  - un conto di rimanenze che dice il suo capo prende il segno dal testo — le iniziali sono un
+    costo e le finali lo riducono, quindi in `ce10` iniziali +, finali −; in `ce02`/`ce03` il
+    contrario. Un elenco di conti stampa iniziali e finali in lordo, senza meno;
+  - `ce16` col testo che nomina solo la perdita su cambi (o solo l'utile) è una perdita (un utile);
+  - altrimenti la variazione tiene il segno letto, moltiplicato per la convenzione di stampa del
+    documento (costi per `ce10`, ricavi per `ce02`/`ce03`/`ce16`), votata come in modo `"legge"`.
 
 Nel modo `"conti"` un importo **dentro la descrizione** di un conto non è un saldo
 (`righe._importo_in_descrizione`, Task 27, budget_243): «beni di valore inferiore euro 516,46» su
@@ -987,6 +1029,152 @@ Due tabelle della nota dettagliano i debiti di uno schema abbreviato, che stampa
   debiti, ogni riga deve avere una natura nota, e le nature devono sommare al totale della tabella e a
   entro + oltre. Altrimenti la tabella non si applica e lo dichiara (`oltre_non_attribuibile` quando è l'oltre a
   non trovare una natura). Una tabella di scadenza per natura, quando c'è, vince.
+
+### Regole del giro di produzione di dicembre (2026-12-22) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, tutte coi loro test
+(`tests/test_schema_legge_generico_gestionali.py`, numeri inventati). Ognuna è stata provata sui
+133 PDF del giro: i 15 file verificati di questo lettore restano identici, salvo un saldo negativo
+di poche decine di euro spostato di lato (ultima voce sotto).
+
+- **La sigla col trattino davanti al totale non è la didascalia** (`_RE_TOTALE_CON_CODICE`):
+  «T - Totale passivo» è «Totale passivo». Prima cadeva come foglia ignota e il documento era
+  rifiutato (`didascalia_non_collocabile`).
+- **Le lettere che scompongono una riga si contano una volta sola**
+  (`_lettere_che_ripetono_la_riga`). Una riga senza enumeratore con importo («Varie altre riserve
+  20», «altri 70» sotto A.5, il raggruppamento «a/b/c) ammortamento …» andato a capo), seguita da
+  una corsa di lettere che parte da a) e la somma al centesimo in ogni colonna («a) altre riserve
+  19», «b) Arrotondamento all'euro 1»): le lettere sono la sua scomposizione. Si sommano la riga
+  **oppure** le lettere, mai entrambe; restano le lettere, che portano il dettaglio di legge. Se non
+  tornano al centesimo restano tutte, e decide il totale stampato.
+- **Il titolo pendente si chiude prima del totale della voce che lo contiene**
+  (`_titoli_con_totale`). «14) oneri diversi di gestione 40» seguita dalle sue lettere è un titolo
+  col totale pendente; «Totale costi della produzione», che nomina la voce B) aperta più in alto,
+  emette prima il totale del 14) e poi chiude B). Prima il totale del 14) usciva dopo, fuori dalla
+  sezione. Decide il nome (`_stesso_nome`): un totale che nomina una voce dentro il titolo lo lascia
+  aperto.
+- **Il codice completo della voce al posto dell'enumeratore** (`_codice_puntato`,
+  `_codici_puntati`): «B.I.3 Diritti di brevetto», «C.II.5-bis Crediti tributari», «A.VIII Utili
+  (perdite)», «B.9.a Salari», «C.16.d Proventi diversi», «D.4 Debiti verso banche». Si prende l'ultima
+  voce del codice nella forma di legge; le voci sopra di lei che il documento non stampa come riga
+  propria (il «9)» sopra «B.9.a», il «16)» sopra «C.16.d», l'«1)» sopra «B.III.1.d-bis») diventano
+  un'intestazione senza importi, così la lettera sta sotto la sua voce e non sotto la sezione. I
+  livelli devono scendere (sezione, romano, arabo, lettera), altrimenti non è un codice («E.ON»,
+  «A.s.d.»). «Totale B.I …» e «TOTALE C) …» perdono il codice dopo «Totale». Prima «B.I.3» diventava
+  «B) I.3» e il documento era rifiutato.
+- **«di cui esigibili oltre/entro l'esercizio successivo» sotto una voce con importo è la sua
+  scadenza** (`_di_cui_scadenza`): la voce diventa l'intestazione delle sue due scadenze, entro
+  (voce − quota) e oltre (la quota). Prima il «di cui» era sempre un memo e la quota oltre finiva a
+  breve, anche se la scadenza era una prova stampata (CLAUDE.md, «Debito senza scadenza dichiarata →
+  a breve»: qui è dichiarata). Sotto un totale il «di cui» resta un memo, e così quando la quota non
+  sta dentro la voce in ogni colonna col suo segno.
+- **Una data seguita dalla virgola in testata è una frase** (`_anni_intestazione`): «Situazione al
+  31/10/2026, con il bilancio al 31/12/2025» sopra le colonne dava l'anno della frase alla prima
+  colonna, e l'anno precedente si scartava come non consecutivo.
+- **Un saldo negativo passa all'altro lato, come nel lettore** (`_saldi_negativi_all_altro_lato`,
+  regole D2/D12/D15 del proprietario, le tabelle di `lettore.componi`): un debito di legge che esce
+  negativo («12) debiti tributari −150») è un credito (tributario, liquidità se verso banche,
+  altrimenti fra gli altri crediti), un credito negativo è un debito, le disponibilità liquide
+  negative un debito verso banche. Si sposta il campo che esce negativo, attivo e passivo salgono
+  della stessa massa e i totali stampati passati al cancello con loro; gli spostamenti si dichiarano
+  in `saldi_negativi`. Prima un debito negativo restava sul passivo (anche un `sp17b` negativo, cioè
+  un debito finanziario negativo dentro la PFN). Fra i 15 verificati cambia un solo file: imposte
+  anticipate stampate negative (poche decine di euro) passano agli altri debiti.
+
+**Regola D14 in ogni lettore (decisione del proprietario 2026-12-22).** Le imposte anticipate senza una
+scadenza stampata vanno oltre 12 mesi, `sp07f`, anche in questo lettore e in `xbrl_reso_parser`
+(`tavola.campo_imposte_anticipate_oltre`: «SPA.C.II.5-ter» senza «.E»); restano in `sp06f` solo sotto un
+«esigibili entro» stampato. La stessa funzione la usano `conti.py` (che guarda anche un «entro» nel
+conto), `schema_etichette_parser` e `schema_codici_parser`; `standard_ivcee_parser` la applica alla
+«5-ter) imposte anticipate» stampata fuori dalle scadenze, `build_iv_cee` e la situazione a sezioni
+contrapposte a un conto «imposte anticipate» senza «entro». Prima questo lettore le teneva in `sp06f`.
+Non tocca l'importatore XBRL nativo.
+
+### Regole del giro 2 di dicembre (2026-12-22, lotto B) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, coi test in `tests/test_schema_legge_generico_giro2.py` (numeri
+inventati). Provate sui 133 PDF del giro: nessun file che il lettore adottava cambia lettura; cinque file prima
+rifiutati ora si adottano al centesimo su ogni totale stampato. Le foglie del lettore (che legge le copie di
+`_ereditati.py`) restano identiche sui 133.
+
+Colonne:
+- **Una colonna è tale se almeno quattro importi stanno entro la tolleranza dal suo bordo** (`_colonne_pagina`):
+  i numeri dentro le descrizioni («C/C 1234», «MUTUO N. …», «ANNO 2024») si concatenano in un gruppo largo ma non
+  si allineano. Prima facevano una colonna a sinistra, presa per il primo esercizio, e l'esercizio precedente
+  usciva dalla lettura.
+- **Con due anni diversi in testata gli esercizi sono le colonne datate** (`_ruoli_datati`): una colonna di
+  importi senza anno sopra non è un esercizio. Senza due anni decide l'ordine, come prima.
+- **Lo stesso importo stampato due volte su ogni riga del documento è una colonna sola** (`_colonne_gemelle`,
+  «Rettifiche | Importazione | Differenza»): non è un esercizio precedente.
+- **«Saldo iniziale | Dare | Avere | Saldo finale»: l'esercizio è il solo saldo finale**
+  (`_bordo_saldo_finale`, `_testata_movimenti`); la riga di testata non è una riga del prospetto.
+- **La cella di una colonna di percentuali («99%») sta nella coda degli importi** (`_PERCENTO`) e non è un
+  importo; prima fermava la coda e gli importi della riga finivano nella didascalia.
+- **La parola «Euro» lontana dagli importi è della didascalia** (`_euro_di_un_importo`): il simbolo o la
+  parola dell'euro fanno parte della cella solo se stanno attaccati a un importo.
+
+Righe:
+- **La testata ripetuta si toglie anche da una pagina senza voci di legge** (`_testate_ripetute`): lì contano
+  solo le righe nella fascia di margine. Prima la pagina con i soli «Ratei passivi» la teneva come riga.
+- **Il testo verticale del margine non è una riga** (`_righe_verticali`: la dicitura della tipografia stampata in
+  verticale si attaccava alle righe), **e nemmeno i filetti a caratteri** («===============», `_FILETTO`).
+- **Una didascalia con importi rimasta a metà frase continua nella riga sotto** (`_unisci_a_capo`: «C)
+  TRATTAMENTO DI FINE RAPPORTO DI» / «LAVORO SUBORDINATO»), anche in maiuscolo, ma mai una riga che finisce coi
+  due punti (un titolo) né una voce; la frase aperta si misura sulla parola ricompattata, così «T O T A L E P A S
+  S I V O» non finisce con la congiunzione «o». In geometria, anche una riga senza importi a meno di
+  un'interlinea dalla precedente e chiaramente più vicina a lei che alla seguente (`_PIU_VICINA`).
+- **La parola spaziata dentro una didascalia si ricompatta** (`_ricompatta_spaziato`): «T O T A L E D) DEBITI»
+  → «TOTALE D) DEBITI»; «DIFFER. TRA VALORE E COSTI» è la differenza A − B; «23) Risultati d'esercizio» il
+  risultato (numerazione di prima del D.Lgs. 139/2015). Le tre regole stanno anche nelle copie del lettore.
+
+Struttura:
+- **I conti d'ordine stanno fuori dal prospetto**: dal titolo «CONTI D'ORDINE», dopo il passivo, fino al conto
+  economico nessuna riga è una voce. Vale per ogni lettore (decisione del proprietario 2026-12-22, n. 6: i conti
+  d'ordine non sono partita doppia e non si importano mai): nel lettore di righe il titolo apre una parte «altro»
+  del profilo (`profilo._titolo_parte`), che finisce col titolo seguente, con un titolo di sezione («CONTO
+  ECONOMICO», «A) VALORE DELLA PRODUZIONE») o con la pagina, quindi nessuna foglia, ancora o colonna; nella lettura
+  a conti dell'importatore (`import_snello.righe.escludi_conti_d_ordine`) le righe di ciascun lato sotto il titolo,
+  anche spezzato fra le due metà di un prospetto a sezioni contrapposte («CONTI» a sinistra, «D'ORDINE» a
+  destra); nelle istruzioni al modello la regola ORD (`regole_proprietario`). Un mastro del gestionale chiamato
+  «CONTI D'ORDINE» con un importo non apre nulla.
+- **I subtotali col codice ad asterischi si ignorano quando i loro conti non sommano** (decisione del
+  proprietario 2026-12-22, n. 5; `importers/subtotali_stampati.py`): «20/05/**», «10/**/**» chiudono i conti
+  stampati accanto a loro. Se i conti sommano il totale stampato li riconosce già; se non sommano (conti
+  provvisori o note che il documento non stampa) il subtotale non è mai una foglia e restano i conti. Lo decide
+  la forma del codice e ciò che gli sta accanto (la riga con codice più vicina, sopra o sotto, è un conto o un
+  subtotale di livello più basso), mai il prefisso dei conti; una stampa di soli mastri dello stesso livello li
+  tiene. Nel lettore (`foglie._subtotali_ad_asterischi`) e nella lettura a conti (`righe.escludi_subtotali`).
+- **La prima voce apre la sezione che il documento non intitola**: «A) Crediti verso soci» o «B)
+  Immobilizzazioni» subito dopo «STATO PATRIMONIALE» aprono l'attivo, «A) Patrimonio netto» il passivo, «A)
+  Valore della produzione» il conto economico; «ATTIVO 1.000» in fondo al lato è il suo totale.
+- **Il dettaglio coi segni stampati** (`_scompone`, `_scompone_tra_parentesi`, `_testa_che_somma`): la prova coi
+  segni liberi vale anche cambiata di segno («2) Variazione delle rimanenze» sopra «(Rimanenze iniziali)» e
+  «Rimanenze finali») e non conta le righe tutte a zero; una riga con la didascalia fra parentesi si sottrae
+  («(Sconti e abbuoni su acquisti)»); la testa più lunga della corsa che somma alla riga, con almeno due righe
+  diverse da zero, è il suo dettaglio e la sorella dopo resta («Imposte correnti» = IRES + IRAP, poi «Imposte
+  relative ad esercizi precedenti»). Sotto una riga con importo, una corsa di righe tutte a zero si toglie: non
+  porta massa.
+- **Il sottogruppo senza enumeratore col suo subtotale** (`_sottogruppi_senza_enumeratore`, «Riserve da condono
+  fiscale:» … «TOTALE Riserve da condono fiscale:»): titolo e subtotale si tolgono quando il subtotale è la
+  somma delle sue righe; letto come totale chiudeva la voce aperta.
+- **Il totale col nome uguale prima di quello contenuto** (`_titoli_con_totale`): «Totale DEBITI» chiude «D)
+  DEBITI», non «14) Altri debiti».
+- **Lo schema di prima del D.Lgs. 139/2015**: «VII - Altre riserve» è la voce VI di oggi; la sezione «E)
+  Proventi e oneri straordinari» tutta a zero si toglie (`_straordinari_a_zero`), con importi resta e la lettura
+  si rifiuta (i suoi «20)» e «21)» sono oggi imposte e risultato).
+- **La sezione C o D stampata col solo saldo** (`_sezioni_finanziarie_nette`, schema abbreviato e micro: «C)
+  Proventi e oneri finanziari −100» senza sotto-voci): il saldo va colonna per colonna sulla voce del suo segno,
+  oneri (17) se negativo, proventi (16) se positivo; per la D svalutazioni (19) o rivalutazioni (18). È la massa
+  letta su una voce dentro la sezione, non la scomposizione in proventi e oneri, che il documento non stampa: la
+  didascalia lo dichiara, e il saldo resta il totale della sezione, verificato.
+
+Rifiutati e da lasciare rifiutati (non sono difetti del lettore): il prospetto riclassificato («Voce», «RISULTATO
+OPERATIVO LORDO»); le situazioni contabili a sezioni contrapposte («IMMOBILIZZAZIONI … DEBITI» sulla stessa
+riga); le situazioni contabili coi movimenti, che stampano il risultato del periodo fuori dal netto (attivo e
+passivo stampati diversi del risultato); i documenti che si contraddicono (utile dello stato patrimoniale diverso
+da quello del conto economico); il testo con le colonne non allineate (un'estrazione rotta); il netto infrannuale
+che chiude il risultato del periodo con una «Differenza calcolata» fra le altre riserve e stampa la IX fuori dal
+totale.
 
 ### Regole del lotto week-43 (2026-10-27) sulla lettura
 
@@ -1021,6 +1209,23 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   la colonna datata più recente è il saldo corrente, «Diff.»/«variaz»/«scostam» sono variazioni,
   «%» percentuale (budget_1445: la vision dichiarava dare/avere su quattro colonne e il saldo
   ripiegava sull'ultimo importo, la Diff. Valore).
+- **Le celle si contano per posizione, non per numero di importi** (dicembre 2026,
+  `saldo-per-conteggio-colonne`, `righe.saldo`/`celle_in_coda`). Tre regole, ognuna con la sua prova:
+  - **«-» è una cella vuota** quando il documento lo dimostra: una riga chiude con un trattino al posto
+    dell'ultima cella, con tante celle quante colonne («Altre - -», `trattini_come_celle`). Allora «Merci -
+    900,00» su due colonne ha la corrente vuota, e 900,00 è dell'anno prima: contando i soli importi finiva
+    sulla corrente.
+  - **Un meno stampato a parte è il segno della sua cella** («- 4.000», la colonna dei segni) quando la
+    geometria del lettore riconosce i segni staccati e un totale stampato li conferma
+    (`meno_staccati_nel_documento`: forme «meno-staccato»/«meno-colonna» di `lettore.righe.leggi_pdf`), e letta
+    così la riga ha tante celle quante colonne. Senza quella prova un trattino che chiude la descrizione
+    («Ricavi art. 8 - 300,00») resta testo: un ricavo non diventa negativo.
+  - **La colonna della voce non è una colonna di importi**: se nessuna riga letta stampa più di m importi e la
+    struttura dice n > m colonne, le prime n − m si tolgono, purché nessuna sia un saldo e la colonna del saldo
+    resti fra le altre (`_senza_colonne_di_testo`; prima ogni riga dava None e il documento restava senza foglie).
+  - Il riferimento della colonna dei saldi (`_riferimenti_colonna`) ignora gli interi stampati senza
+    separatori, cioè i codici dei conti che il lettore fisico legge come numeri: con i codici a sinistra il
+    riferimento cadeva su di loro, e «€ 516,46» dentro la descrizione diventava il saldo della riga.
 
 - **Un segno fuori colonna si ribalta una volta sola** (`conti.da_foglie`, CE a due colonne:
   `-f.valore`, non `-abs(f.valore)`): una riga già negativa nella colonna opposta
@@ -1044,11 +1249,32 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
 - **Un conto orfano sotto un mastro si adotta solo se chiude al centesimo**
   (`situazione_contabile_parser._be_adotta_orfani`): un conto né padre né figlio per prefisso,
   stampato dopo una radice i cui figli non la sommano, diventa suo figlio solo se figli + orfano
-  = radice al centesimo (budget_1478). Il totale stampato decide, non il prefisso.
-- **Il risultato precedente con didascalia neutra prende il segno dalla colonna**
-  (`conti._segno_pregresso`): «RISULT. D'ESERCIZIO PROVV. ANNO PRECEDENTE» senza
-  utile/perdita, a due colonne, è utile nella colonna del passivo e perdita nell'altra
-  (budget_1439); `_is_prior_result_caption` riconosce anche l'abbreviazione «RISULT».
+  = radice al centesimo (budget_1478). Il totale stampato decide, non il prefisso. I figli del mastro
+  sono anche quelli stampati **dopo** l'orfano, fino alla radice successiva (un «Erario c/IVA» con
+  il codice dei debiti tributari a metà dei crediti, una banca fra i finanziamenti: il mastro torna
+  solo coi conti che li seguono); e un orfano che vale al centesimo il conto subito sopra, senza
+  figli e dentro un mastro che i suoi conti già spiegano, è il partitario di quel conto e non si
+  conta una seconda volta. Giro di dicembre 2026 («parentela-per-prefisso»): una situazione
+  contrapposta sbilanciata su entrambi i lati esattamente degli orfani contati due volte (più la
+  perdita dell'anno prima, che a residuo pulito torna in `sp12g`) ora si adotta in pari.
+- **Il risultato precedente prende il segno dalla colonna** (`conti._segno_pregresso`): a due
+  colonne, con una colonna del passivo riconoscibile, nella colonna del passivo vale l'importo
+  stampato (un utile, o una perdita col meno) e nell'altra è una perdita (budget_1439, «RISULT.
+  D'ESERCIZIO PROVV. ANNO PRECEDENTE»); `_is_prior_result_caption` riconosce anche
+  l'abbreviazione «RISULT». Dal giro di dicembre 2026 (slug `segno-pregresso`) la colonna decide
+  qualunque sia la didascalia, e vale anche per il percorso `SPP.A.VIII` dato dal modello: prima
+  decideva solo su una didascalia neutra, e «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata a
+  pareggio fra le attività, con la parola UTILE del lato opposto finita nella stessa riga, entrava
+  come utile. La colonna del passivo la votano le voci di passivo, **non** i risultati (VIII, IX):
+  una perdita sta per natura nell'altra colonna. A colonna unica decide la didascalia quando
+  nomina solo l'utile o solo la perdita; «Utili (perdite) portati a nuovo» li nomina entrambi e
+  vale l'importo stampato (`risultato.sign_by_caption`, slug `segno-utili-perdite-portati`: prima
+  la parola PERDITE rendeva negativo ogni utile portato a nuovo).
+- **Un codice conto ha almeno una cifra** (`risultato.has_account_code`, slug
+  `asterischi-come-codice-conto`): «**** PERDITA DI ESERCIZIO» è la riga di pareggio col
+  marcatore di totale del gestionale, non un conto di patrimonio netto. Presa per conto andava
+  d'ufficio al pregresso, e la perdita entrava due volte (in `sp12g` e in `sp13`); ora passa
+  dall'ipotesi corrente/precedente come ogni riga di risultato senza codice.
 - **Il risultato precedente con la didascalia ma senza importo si ricostruisce dai totali**
   (`situazione_contabile_parser._hier_prior_caption_senza_importo`, decisione del proprietario
   2026-10-28). Su una situazione contrapposta, se sotto il «Totale passività» c'è la didascalia
@@ -1090,6 +1316,63 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   quando `is_contrapposte_file` riconosce conti su due lati. budget_1432 era letto in «legge» e il
   modello mescolava lordi e fondi (sbilancio 585.819, ora 15.524,64). Sui 208 PDF la guardia può
   toccare 9 file; reimportati, 8 verificati e 1432 migliorato.
+- **Il profilo del lettore decide il modo prima del voto della vision** (`analisi.modo_da_mappe`,
+  `_profilo_schema_di_legge`, dicembre 2026). Se il profilo deterministico (`lettore.righe.profilo_pdf`: abbastanza
+  voci di legge, quasi nessuna riga con importi aperta da un codice conto) dice `schema`, il modo è «legge»,
+  qualunque sia il voto. La vision votava «riclassificato» o «piano dei conti» su schemi di legge a una colonna
+  (tre copie dello stesso bilancio CEE, due schemi fatti a mano, due schemi con la colonna «Dettaglio»), e in modo
+  «conti» voce, scadenze «entro/oltre», sottovoci e «Totale …» dello stesso percorso si sommavano tutte: crediti e
+  debiti raddoppiati, riserve contate tre volte. Il voto non è stabile: lo stesso file è passato da «conti» a
+  «legge» fra due esecuzioni. `legge_con_dettaglio` resta deciso dal testo come prima; un profilo `verifica`,
+  `contrapposte`, `schema-dettaglio` o `ignoto`, o un profilo che non si legge, lascia il voto.
+- **«Bilancio di verifica» e «sezioni contrapposte» sono marcatori solo in un'intestazione**
+  (`is_contrapposte_file`, vedi [REGOLE-IMPORT-01 §6](REGOLE-IMPORT-01-ROUTING.md)): uno schema di legge che in una
+  nota a piè di pagina cita il bilancio di verifica da cui è costruito era una «contrapposte», e questo fermava
+  l'eccezione al modo «conti» qui sopra.
+- **I titoli stampati correggono anche un lato solo** (`analisi._pagine_dai_titoli`, `_sp_dal_titolo`, dicembre
+  2026). Prima la correzione girava solo con SP e CE entrambi trovati dalla vision: tre pagine di SP date tutte al
+  CE lasciavano lo SP vuoto, e il passivo non lo leggeva nessuno. Con un lato solo, il primo titolo dello SP deve
+  stare su una pagina che la vision ha visto come prospetto: uno «Stato patrimoniale riclassificato» in una
+  relazione di analisi non apre lo SP. I titoli a lettere spaziate («S T A T O   P A T R I M O N I A L E») si
+  ricompattano prima (`_testi_pagine`, come fa già la mappa). Il CE si apre col titolo su una riga sua oppure, senza
+  titolo, con «A) Valore della produzione» (il CE cominciava sotto i conti d'ordine e il titolo compariva solo
+  nell'intestazione delle pagine dopo). Il CE finisce sulla pagina che stampa il risultato col suo importo
+  («Utile (perdita) dell'esercizio/del periodo»; sulla pagina di apertura conta solo ciò che sta sotto il titolo):
+  dopo vengono le note, che stampano cifre nella prosa, o pagine di stima e previsione.
+- **Una pagina di dettaglio che continua il prospetto è il prospetto** (`analisi._assorbi_continuazioni_perse`,
+  `_continua_da_dettaglio`, dicembre 2026). La vision dava `dettaglio_conti` alla coda dei debiti con «TOTALE
+  PASSIVO», alla coda del passivo sopra il titolo del CE, alla seconda pagina del CE; in modo «legge» quelle pagine
+  non entrano nella lettura delle macro voci, e la catena delle continuazioni si fermava lì (anche per la pagina
+  dopo, col risultato). Ora una pagina di dettaglio si assorbe se ha gli importi di una continuazione, non apre una
+  sezione diversa, porta almeno tre didascalie di legge enumerate («12) Debiti tributari», «II - Crediti»: non
+  soltanto righe di conto) e la pagina prima non ha già chiuso il lato col suo importo («Totale passivo», il
+  risultato del CE); la catena la attraversa, sempre al massimo due pagine. La pagina assorbita (`assorbita_da`)
+  non vota lo schema (prima dell'assorbimento non votava), resta al recupero dei dettagli
+  (`Struttura.pagine_dettaglio_assorbite`, dentro `pagine_dettagli()`) e, solo con `macro_include_dettaglio`,
+  anche fra le `pagine_dettaglio` che entrano nella lettura macro di entrambe le sezioni, come prima. Con la pagina
+  nello SP, anche `_pagine_di_apertura` vede la pagina dove il CE si apre a metà.
+- **Le pagine in mezzo a una sezione sono della sezione** (`analisi._pagine_racchiuse`, dicembre 2026, giro 2). La
+  vision non classifica le pagine in modo stabile fra due esecuzioni: uno SP di dodici pagine con la stessa testata
+  (le due date in cima a ogni pagina) aveva quattro pagine date per nota e una per dettaglio, e una pagina di soli
+  zeri fermava la catena delle continuazioni (che si ferma comunque dopo due pagine); il CE perdeva due pagine allo
+  stesso modo, e con esse il personale. Ora il testo decide: le pagine fra due pagine della stessa sezione sono di
+  quella sezione se **tutte** ripetono la testata comune alle due pagine che le racchiudono (le prime righe, con la
+  numerazione «Pagina 3 di 19» resa uguale; una riga di soli importi non è testata), non sono già dell'altra
+  sezione, non ne portano il titolo su una riga sua, non nominano la nota integrativa o il rendiconto e non aprono
+  una relazione o un verbale, e hanno numeri di colonna, anche soli zeri. Basta una pagina che non lo fa e il vuoto
+  resta com'è. Una pagina di dettaglio racchiusa così resta al recupero dei dettagli, come quelle assorbite dalla
+  catena (`pagine_dettaglio_assorbite`).
+- **La pagina libera prima di una sezione la apre** (`analisi._pagine_di_apertura_libere`, dicembre 2026, giro 2).
+  `_pagine_di_apertura` guardava solo la pagina prima assegnata all'altra sezione: una pagina 1 con «Stato
+  Patrimoniale» / «Attivo» e le immobilizzazioni, data dalla vision per nota, restava fuori, e la B) non la leggeva
+  nessuno. Ora la pagina subito prima della prima pagina di una sezione, non assegnata a nessuna delle due, apre la
+  sezione quando porta il titolo su una riga sua («Stato patrimoniale», anche «- Attivo»; «Conto economico») con
+  almeno tre importi sotto, e non è una nota né apre un'altra sezione.
+- **Le pagine perse fra lo SP e il CE le decidono i titoli** (`analisi._pagine_dai_titoli`, dicembre 2026, giro 2).
+  Una pagina con importi fra l'ultima pagina dello SP e la prima del CE che nessuna delle due letture vede è una
+  contraddizione col testo come una pagina del CE prima del suo titolo: la coda dei debiti, il titolo del CE a metà
+  pagina e le prime voci del CE, date dalla vision per dettaglio o nota, non le leggeva nessuno. Si ricostruiscono
+  allora le pagine dai titoli, con le regole di sempre.
 
 ## 11. Lettore di righe unico (Fase 1)
 
@@ -1152,7 +1435,14 @@ Le regole aggiunte con la misura sul campione:
 - **Tolleranza (C6) sulla cella del totale.** Un euro quando il totale è stampato all'unità (la colonna è tutta a
   interi, la cella non ha decimali, o sta nella colonna dei totali di una coppia), anche sopra figli al centesimo
   della stessa colonna (1533, 682: voci e conti in una colonna); altrimenti al centesimo. La chiusura esatta vince
-  ancora su quella in tolleranza (R17).
+  ancora su quella in tolleranza (R17). Una catena vale solo esatta (R14), quindi un figlio unico entro la
+  tolleranza non è una chiusura e la ricerca **prosegue**: «Debiti verso fornitori 1.500,39» sopra «Fornitori Italia
+  1.500,38» e «Fatture da ricevere 0,01» chiude coi due conti (giro di dicembre 2026; prima la ricerca si fermava al
+  primo, il mastro restava foglia e si contava coi suoi conti).
+- **Il rientro del figlio è quello della descrizione** (R14, giro di dicembre 2026). Un conto col codice si misura
+  dove comincia la descrizione, non il codice: certi gestionali stampano i titoli dei sotto-mastri rientrati e i
+  codici dei loro conti in una colonna più a sinistra, e misurato sul codice ogni conto sembrava meno rientrato del
+  suo titolo (catene rifiutate, titoli contati coi conti). Il totale resta misurato dove comincia la riga.
 - **Partite nominative (bilancio a quattro sezioni, P1.1 di OMNI, 2026-11-19).** Sotto un conto clienti o fornitori
   il documento stampa le partite (il numero di partita in una colonna a destra del codice del conto, poi il nome):
   sommano al conto, ma sono spesso più di 80 (caso A di OMNI, PDF 33fe940c: 96 clienti, 179 fornitori) e due o tre partite dello
@@ -1272,6 +1562,55 @@ report finisce nel DB) e la fonte di un import adottato è `deterministico:letto
 `IMPORT_LETTORE=0|false|no|off`: spento, nulla cambia rispetto a prima. Il contesto MinerU non arriva al percorso:
 il lettore gira sul solo PDF.
 
+**La colonna corrente la dice il documento, mai la posizione** (dicembre 2026, `lettore-colonna-corrente-indovinata`,
+`colonna-saldo-iniziale-come-corrente`, `colonna-dettaglio-scambiata-per-corrente`; `foglie.colonne_utili`,
+`colonne._ruolo_di_testata`). Senza date in testata il lettore prendeva la colonna più a sinistra come corrente e la
+seconda come precedente: il saldo iniziale, il dare, la colonna «Dettaglio» o quella dei mastri diventavano due
+esercizi. Ora:
+- le testate senza date con la didascalia a sinistra contano quando nominano una qualifica o entrambi i lati
+  (`_testata_di_ruoli`): «Saldo iniziale» è il saldo d'apertura (ruolo `iniziale`, mai un valore), «Saldo finale» è
+  la colonna dei valori (resta `esercizio`: il segno delle celle lo decide il documento, e una situazione
+  riclassificata stampa il passivo positivo), «Saldo dare»/«Saldo avere» sono i due lati dello stesso saldo, e
+  «Dettaglio» è la colonna delle sottovoci accanto alla colonna dello schema (ruolo `dettaglio`, mai sommata: le voci
+  la contano già). Una qualifica vale solo dalla testata più vicina sopra gli importi della colonna (una frase più in
+  alto, «... in dettaglio», non qualifica nulla), e su una testata senza date una parola che sporge oltre il bordo
+  destro della colonna è di un'altra colonna;
+- la valuta fra parentesi accanto a una data («31/10/2026 (€)») e i filetti «|» sono parole di testata: la data non
+  si perde più;
+- la corrente è la colonna di valori più recente per data, l'unica colonna di valori, o l'unico periodo di una coppia
+  parziali/totali; fra colonne con la stessa data più recente, la prima di quelle (lo stesso periodo). **Più periodi
+  senza alcuna data, o colonne dare/avere senza una colonna di saldo, fermano il lettore** con
+  `ColonnaNonDeterminata` («colonna corrente non determinata: …», in `report["lettore_percorso"]["errore"]`): il
+  percorso del modello prosegue come sempre, e il motivo resta dichiarato.
+
+Il documento lo dice anche in modi che il primo giro non leggeva (giro 2 di dicembre 2026, lotto C; `colonne.py`,
+`foglie.py`). Mai una scelta per posizione: ciascuna regola vale solo quando il testo o i numeri la provano.
+- **Abbreviazioni dell'esercizio in testata**: «Es. corr. 2026 Es. prec. 2025» e «ESER. 25/25 ESER. 24/24» sono
+  testate (`_ABBREVIAZIONI_ESERCIZIO`). «AA/AA» vale l'esercizio che finisce nel secondo anno, come un anno nudo, solo
+  subito dopo la parola dell'esercizio e con il secondo anno uguale o successivo al primo (`_data_in`): «12/25» da solo
+  può essere un mese. Una riga di sole abbreviazioni («es.» andato a capo da «entro es.») non è una testata.
+- **Due colonne che stampano gli stessi numeri sono un valore solo** (`foglie._copie`): «Rettifiche · Importazione ·
+  Differenza» con la differenza sempre zero. Su ogni riga con un importo diverso da zero entrambe lo portano, uguale,
+  su almeno quattro righe: qualunque si legga il numero è lo stesso, e nessuna è l'esercizio precedente. Una riga
+  diversa, o un importo in una sola, e restano non determinate.
+- **«Saldo dare» e «Saldo avere» sono un saldo solo** (`colonne._saldi_affiancati`, `unisci_saldi`): quando la testata
+  le dice così, sono le uniche colonne di dare e avere, non c'è un'altra colonna di valori e sulla stessa riga
+  stampano due importi solo uguali (il «TOTALE A PAREGGIO») e su meno righe di quelle con un lato solo, la colonna del
+  saldo dare diventa la colonna del saldo e quella del saldo avere vi entra col segno rovesciato (`Colonna.saldo_di`).
+  Il segno lo dà la colonna, come una lettera D/A: foglie e totali generali arrivano col segno normale del loro lato
+  (`foglie._al_lato`). I dare e avere dei movimenti, stampati insieme e diversi, restano due colonne senza saldo.
+- **Mastri sopra conti con i sottoconti rientrati** (`colonne._e_mastro`, `_livelli`): «Importo · Importo Totale» con i
+  partitari stampati qualche punto a sinistra dei conti, nella stessa colonna. Se la somma di tutta la colonna non rifà
+  i mastri, la si prova su un livello di rientro solo (bordo delle cifre, il meno in coda tolto: `_bordo_cifre`); se un
+  livello li rifà tutti, la colonna di destra è dei mastri e quella dei conti la corrente. Lì un mastro senza importi
+  sotto (il «Totale attivo» stampato fra i mastri) è ammesso, al più uno ogni due verificati.
+- **Un importo attaccato al filetto** («1.234,50-|», «|9.876,40») si stacca dal filetto (`righe._senza_filetti_attaccati`):
+  intero non era un importo, e la cella si perdeva. Solo un importo con decimali o migliaia: «|1» resta il codice di un
+  sottoconto.
+
+Restano non determinate le colonne che il documento davvero non distingue: due colonne di valori senza data, senza
+testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli che non rifanno i conti su nessun livello).
+
 **I passi, nell'ordine.**
 
 1. **Foglie contate una volta e ancore** (`foglie.py`). Una foglia è una riga di prospetto che non è un totale e ha
@@ -1286,8 +1625,19 @@ il lettore gira sul solo PDF.
    dell'antenato o dal segno D/A (F3-2); su un CE a colonna unica in cui nessuno dei tre decide, dal «totale costi»
    o «totale ricavi» stampato che chiude il blocco, raggiunto risalendo i padri con un legame verificato dalla somma
    (`foglie._verso_dal_totale`, 2026-11-23, budget_1705: un costo con saldo avere stampato fra i ricavi è nella
-   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Su uno
-   schema a colonna unica il lato SP viene dalla
+   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Un legame
+   che vale per il verso è anche la catena di un solo membro dello stesso importo («RICAVI» sotto «TOTALE RICAVI»,
+   `foglie._eco_del_padre`, giro 2 di dicembre 2026): resta un'ipotesi per le somme (R14), come per il percorso di
+   legge (`_Percorsi._eco`). *Se si ignora:* i ricavi stampati dopo i costi restavano senza verso e il pareggio non si
+   verificava. **Le righe di riepilogo non sono foglie** (`foglie._riepiloghi_ripetuti`, stesso giro): una riga fatta
+   delle sole parole di sezione e di risultato, senza codice conto («ATTIVO» in testa a ogni pagina, il quadro
+   «RISULTATO D'ESERCIZIO» in calce con ATTIVO, PASSIVO, COSTI, RICAVI, UTILE STATO PATRIMONIALE, UTILE CONTO
+   ECONOMICO), il cui importo è stampato da un totale del documento o da una riga identica prima, è una ripetizione.
+   Nello SP il nome deve essere un lato («Costi» lì è il costo storico di un cespite), nel CE costi o ricavi; la riga
+   del risultato resta (la tratta chi compone) salvo che, fuori da SP e CE, ripeta una riga identica. «Utile stato
+   patrimoniale» e «Utile conto economico» sono righe del risultato (`_RISULTATO_NUDO`). *Se si ignora:* l'attivo
+   ristampato contato come foglia lo triplicava (`foglie_non_in_pari`), il quadro in calce dava foglie senza sezione e
+   il pareggio non si verificava. Su uno schema a colonna unica il lato SP viene dalla
    sezione di legge dell'antenato o dalla pagina (F3-7). *Se si ignora:* una foglia dell'attivo finita su un campo del
    passivo sposta il pareggio senza che nessuno la veda.
    **L'unica eccezione sono le rettifiche stampate nella colonna opposta** (decisione del proprietario, 2026-11-09:
@@ -1352,9 +1702,10 @@ il lettore gira sul solo PDF.
    attivo e passivo scendono della stessa massa e il pareggio resta. Poi le regole della lettura del modello, riusate
    tali e quali da `conti.py` (copie in `_ereditati.py` con test di deriva): un dettaglio di `sp02`/`sp03`/`sp04`
    rimasto negativo lascia l'aggregato solo come totale, senza dettagli (`netta_fondi_negativi`, dal 2026-12-21,
-   vedi pagina 03 «Sotto-voce di immobilizzazione negativa»), un aggregato ancora negativo si azzera e
-   l'eccedenza si dichiara (`clamp_immobilizzazioni_negative` → `diagnostica["immobilizzazioni_negative_tagliate"]`,
-   nelle anomalie del report come per la lettura del modello) e resta sbilancio dichiarato, mai spostata. I totali stampati sono
+   vedi pagina 03 «Sotto-voce di immobilizzazione negativa»), salvo in B.III e quando l'immobilizzazione e'
+   negativa nel suo insieme: li' resta com'e' stampata, dettagli compresi, e si dichiara
+   (`immobilizzazioni_negative` → `diagnostica["immobilizzazioni_negative"]`, decisioni del proprietario
+   2026-12-22, pagina 03 «Immobilizzazione negativa»). I totali stampati sono
    **lordi**: la massa rettificata si dichiara in `_netted_contra` (la chiave del percorso C) e si toglie dai totali
    attivo e passivo che il cancello confronta (`percorso._stampati`), come `net_contra_accounts` chiede al chiamante;
    una macro ancorata conta le rettifiche stampate sotto di lei, non quelle portate dall'altra colonna.
@@ -1368,7 +1719,11 @@ il lettore gira sul solo PDF.
    famiglia sbaglia sulle abbreviazioni («F/AMM.COSTI IMPIANTO» cadrebbe fra gli impianti). Entra solo se la famiglia ha ancora cespite lordo che lo contenga (fondo ≤ cespite, i
    fondi dal più grande); altrimenti resta la classe del modello e si dichiara in `scelte`. *Se si ignora:* fondo e
    cespite su macro diverse spostano massa fra `sp02` e `sp03` senza toccare il totale (budget_395, 1531): nessun
-   cancello la vede.
+   cancello la vede. **Per famiglia, il dettaglio che la famiglia nomina** (giro 2 di dicembre 2026, lotto D): quando i
+   cespiti della famiglia stanno su più dettagli (il modello mette «Impianti telefonici» negli impianti, la famiglia li
+   dice altri beni), il fondo va sul dettaglio della propria famiglia se i suoi cespiti lo contengono. *Se si ignora:*
+   il fondo restava sull'aggregato e il dettaglio lordo, gerarchia di `sp03` incoerente («da rivedere») su un foglio
+   che quadra.
 5-bis. **Regole di testo e di aritmetica dopo il modello** (Task 11). Il modello sceglie la classe, ma alcune
    decisioni le prende il testo stampato o l'aritmetica, sempre dichiarate per id:
    - **Il contesto è il mastro, anche non verificato.** `Foglia.mastri` = `Riga.percorso` (i titoli sopra il conto,
@@ -1401,6 +1756,12 @@ il lettore gira sul solo PDF.
      crediti verso clienti), massa spostata fra lati che nessun cancello vede.
    - **Una foglia di SP che il modello chiama risultato** (`sp13`) si tratta come la riga del risultato: lo è solo se
      ne vale l'importo, altrimenti va su `sp12g`. *Se si ignora:* «Utili portati a nuovo» scartato, foglio sbilanciato.
+   - **Il risultato di un esercizio precedente lo decide il nome, prima del modello** (`classifica._da_regola`, fonte
+     `regola`, giro 2 di dicembre 2026, lotto D): una foglia di SP che si dice differenza, utile, perdita o risultato
+     di un esercizio precedente («DIFFERENZA DA ESERCIZIO PRECEDENTE», «Utili esercizi precedenti») è `sp12g` dal
+     passivo e `sp12g.N` (netto in diminuzione) dall'attivo; il voto sui blocchi non la tocca. *Se si ignora:* dall'attivo
+     il nome non dice «perdita», l'enum non offriva il `.N` e la riga restava senza classe: massa non classificata,
+     lettura non adottata.
    - **Lavori in corso su ordinazione in A.3** (`rimanenze_ce.voce_rimanenze`, regola W4): le commesse vanno su `ce03`;
      `natura_rimanenze` resta invariata per i lettori di oggi.
    - **Il fondo segue il cespite anche nel secchio «altri»**: un cespite senza dettaglio somma sul secchio della macro
@@ -1451,6 +1812,10 @@ metà lascia il documento non adottato e l'import prosegue sul percorso di §10.
 - sezione SP/CE assegnata anche su schema con dettaglio e bilanci di verifica, e ripresa a metà documento;
 - un «-» finale nell'etichetta («Utile (Perdita) dell'esercizio -») è un segno, ma solo quando un totale stampato lo
   conferma; il «meno staccato» non si decide da una soglia;
+- una colonna di segni (trattini allineati lontano dall'importo, `profilo._segni_in_colonna`) vuole tre trattini su
+  una pagina; su una pagina di un documento che ne ha già una su un'altra pagina ne bastano due (giro di dicembre
+  2026, slug `meno-staccato-dall-importo`: sulla pagina del passivo i soli VIII e IX col meno, e la perdita
+  dell'esercizio diventava un utile). Il segno vale comunque solo se un totale stampato lo conferma (`leggi_pdf`);
 - due tabelle affiancate (attivo e passivo sulla stessa pagina) hanno i lati dai titoli delle due metà, che vincono
   sul flusso di lettura;
 - lato su tipo ignoto dedotto dalle sezioni;
@@ -1468,6 +1833,16 @@ metà lascia il documento non adottato e l'import prosegue sul percorso di §10.
 le misura offline `tests/corpus/foglie_campione.py`, che ripete il percorso fino alla guardia di costo senza modello e
 confronta le foglie documento per documento):
 
+- **testata coi due lati** (`profilo._titolo_dai_due_lati`, giro di dicembre 2026): un elenco contrapposto senza
+  titolo «Stato patrimoniale»/«Conto economico» apre la sezione con la riga dei due lati — «Attività / Passività»,
+  «Costi / Ricavi», o le testate di colonna col lato in coda («Conto costi … Saldo ricavi», anche quando la riga è
+  scartata come testata) —; tolte le parole di colonna devono restare esattamente i due lati di una sezione. Vale
+  solo dove nessun titolo esplicito la precede sulla pagina (sotto «CONTI D'ORDINE» la testata «Attività/Passività»
+  non riapre lo SP). Prima ogni riga prendeva la sezione del «Totale costi» in fondo (`senza_foglie_sp`), o la
+  pagina dei costi restava SP; il «Stato patrimoniale attivo totale» con «totale» in coda non è una chiusura;
+- **grassetto finto** (`geometria.parole_pagina`, giro di dicembre 2026): la stessa parola disegnata due volte,
+  spostata di meno di un punto, è una parola sola. La seconda copia raddoppiava le celle («4.321,87 4.321,87»), il
+  lettore vedeva colonne fantasma e perdeva le righe in grassetto (totali compresi);
 - **sezione all'indietro** (`profilo._sezioni_dalle_chiusure`): una riga ancora senza sezione prende quella del primo
   totale di chiusura con importi che la segue (attività/passività lo SP, costi/ricavi il CE), anche nelle pagine
   prima; un titolo ferma la propagazione, e le righe sotto un titolo «nessuna sezione» restano senza. La chiusura di

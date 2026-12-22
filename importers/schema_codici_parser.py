@@ -19,6 +19,7 @@ from typing import Optional
 import fitz
 
 from importers.import_snello.percorsi import campo_da_percorso, completa
+from importers.lettore.tavola import campo_imposte_anticipate_oltre
 
 _CODICE = re.compile(r"^[123](?:\.[A-Za-z0-9-]+)*$")
 _IMPORTO = re.compile(r"^\d{1,3}(?:\.\d{3})*(?:,\d{2})?-?$")
@@ -108,6 +109,8 @@ def _colonna(righe, anno: int) -> Optional[dict]:
                  if c.startswith(codice + ".") and vv is not None and pp and campo_da_percorso(pp)]
         if figli:
             continue
+        # imposte anticipate senza scadenza stampata: oltre 12 mesi (regola D14, decisione del proprietario 2026-12-22)
+        campo = campo_imposte_anticipate_oltre(p)
         importi[campo] = importi.get(campo, Decimal("0")) + v
     if not importi:
         return None

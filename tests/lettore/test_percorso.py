@@ -362,7 +362,7 @@ def test_fondo_nella_colonna_del_passivo_adottabile(tmp_path):
     # i totali stampati sono lordi: il cancello li confronta al netto della rettifica
     assert r["stampati"] == {"totale_attivo": D("1830.00"), "totale_passivo": D("1830.00")}
     assert r["diagnostica"]["sbilancio"] == "0.00" and r["diagnostica"]["rettifiche"] == "380.00"
-    assert r["diagnostica"]["immobilizzazioni_negative_tagliate"] == []
+    assert r["diagnostica"]["immobilizzazioni_negative"] == []
 
 
 def test_chiamate_del_passo_2_dichiarate(tmp_path):

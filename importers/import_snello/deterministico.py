@@ -11,6 +11,7 @@ che si e' applicato (nessun sommare i due candidati).
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from importers.import_snello.percorsi import NOMI
@@ -88,7 +89,68 @@ def _verifica_che_non_pareggia(bs: dict, m: dict) -> dict | None:
             "differenza": str(differenza)}
 
 
-def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None) -> dict:
+_ETICHETTA_RISULTATO = re.compile(r"(?:utile|perdita|eccedenza|avanzo|disavanzo)\b")
+_TOLLERANZA_RISULTATI = Decimal("0.05")
+
+
+def _importo_it(v: Decimal) -> str:
+    return f"{abs(v):,.2f}".replace(",", "#").replace(".", ",").replace("#", ".")
+
+
+def risultati_del_documento(file_path: str) -> dict | None:
+    """I due risultati d'esercizio che una situazione contabile stampa, quando differiscono: quello dello stato
+    patrimoniale (totale attivita' - totale passivita', il passivo stampato senza il risultato, che sta accanto al
+    pareggio) e quello del conto economico (totale ricavi - totale costi). Ciascuno conta solo se il documento lo
+    stampa anche su una riga di risultato («Eccedenza (Utile)», «Utile d'esercizio», «Perdita ...»), entro 80
+    caratteri dall'etichetta: dal testo, mai dal modello. None se manca un totale, se coincidono o se uno dei due non
+    e' stampato come risultato (decisione del proprietario 2026-12-22, n. 3: «utile SP diverso da utile CE, entrambi
+    letti dal testo»)."""
+    try:
+        import unicodedata
+
+        from importers.pdf_extractor_llm import _declared_control_totals, _extract_full_text
+        t = _declared_control_totals(file_path)
+        a, p, c, r = (t.get(k) for k in ("attivo", "passivo", "costi", "ricavi"))
+        if a is None or p is None or c is None or r is None:
+            return None
+        u_sp, u_ce = Decimal(a) - Decimal(p), Decimal(r) - Decimal(c)
+        if abs(u_sp - u_ce) <= _TOLLERANZA_RISULTATI or not u_sp or not u_ce:
+            return None
+        testo = _extract_full_text(file_path).lower()
+        testo = "".join(ch for ch in unicodedata.normalize("NFKD", testo) if not unicodedata.combining(ch))
+    except Exception:
+        return None
+
+    def stampato(v: Decimal) -> bool:
+        importo = _importo_it(v)
+        return any(importo in testo[m.end(): m.end() + 80] for m in _ETICHETTA_RISULTATO.finditer(testo))
+
+    if not (stampato(u_sp) and stampato(u_ce)):
+        return None
+    return {"sp": u_sp.quantize(_C), "ce": u_ce.quantize(_C)}
+
+
+def _risultati_che_non_coincidono(m: dict, risultati: dict | None) -> dict | None:
+    """Il documento stampa nello stato patrimoniale un risultato diverso da quello del conto economico
+    (``risultati_del_documento``) e la lettura lo riproduce al centesimo: sp13 e' il risultato del conto economico,
+    il CE torna, e lo scarto Attivo/Passivo e' esattamente la differenza fra i due risultati. La contraddizione e' del
+    documento (decisione del proprietario 2026-12-22, n. 3): si importa com'e', con l'avviso coi due risultati."""
+    if not risultati:
+        return None
+    tol = _TOLLERANZA_RISULTATI
+    sp, ce = Decimal(risultati["sp"]), Decimal(risultati["ce"])
+    if abs(m["scarto_ce"]) > tol or abs(Decimal(m["sp13"]) - ce) > tol:
+        return None
+    if abs(m["scarto_sp"] - (sp - ce)) > tol:
+        return None
+    return {"tipo": "risultato", "sp": str(sp), "ce": str(ce), "differenza": str(abs(sp - ce).quantize(_C))}
+
+
+def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None, *,
+           documento: str | None = None) -> dict:
+    """Il cancello di adozione di ogni lettore deterministico. ``documento`` (il percorso del PDF) solo per i lettori
+    di elenchi di conti: serve a riconoscere i due risultati stampati che si contraddicono
+    (``risultati_del_documento``), letti solo quando la lettura non quadra."""
     bs, ce = _adatta(bs_raw), _adatta(ce_raw)
     if not bs or not ce:
         # Il candidato non ha restituito nulla: e' "vuoto", non "oltre soglia" (Task 25: la
@@ -102,6 +164,8 @@ def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None) -> 
         if esito == "vuoto":
             return {"adottato": False, "parser": nome, "esito": "vuoto"}
         contraddizione = _verifica_che_non_pareggia(bs, m)
+        if contraddizione is None and documento and massa <= s:
+            contraddizione = _risultati_che_non_coincidono(m, risultati_del_documento(documento))
         if contraddizione and massa <= s:
             # il documento si contraddice da solo e la lettura lo riproduce al centesimo:
             # ne' una rilettura ne' un tappo possono aiutare (decisione del proprietario,
@@ -144,6 +208,23 @@ def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None) -> 
 # Nome pubblico del cancello di adozione: lo usa anche il percorso del lettore (importers/lettore/percorso.py).
 esito = _esito
 
+
+def _precedente_con_tappo(nome: str, esito: dict) -> None:
+    """L'anno precedente di un lettore che riproduce i totali stampati colonna per colonna (reso XBRL, schema
+    di legge generico) passa dalla stessa verifica dell'anno corrente: uno scarto entro il tappo (10 euro,
+    arrotondamenti del documento) si chiude dichiarato (``tappo_precedente``), come per l'anno corrente.
+    Prima l'anno precedente si salvava squadrato di pochi euro senza avviso (dicembre 2026). Oltre il
+    tappo nulla cambia: la lettura resta quella del lettore."""
+    if not esito.get("prior_bs") or not esito.get("prior_ce"):
+        return
+    prova = _esito(nome, esito["prior_bs"], esito["prior_ce"], None)
+    if prova.get("adottato") and prova.get("esito") == "tappo" and prova.get("tappo"):
+        esito["prior_bs"], esito["prior_ce"] = dict(prova["bs"]), prova["ce"]
+        esito["prior_bs"]["_plug_residual"] = (Decimal(esito["prior_bs"].get("_plug_residual", 0) or 0)
+                                               + Decimal(prova["tappo"].get("importo", 0) or 0))
+        esito["tappo_precedente"] = prova["tappo"]
+
+
 def _prova_xbrl_reso(file_path: str) -> dict | None:
     """Il PDF reso da un XBRL depositato (Task 25): tassonomia nel piede di pagina, prospetti come
     elenco di righe, totali stampati che il lettore deve riprodurre al centesimo
@@ -168,6 +249,7 @@ def _prova_xbrl_reso(file_path: str) -> dict | None:
     if esito["adottato"] and candidato["prior_bs"] is not None:
         esito["prior_bs"] = _adatta(candidato["prior_bs"])
         esito["prior_ce"] = _adatta(candidato["prior_ce"])
+        _precedente_con_tappo("xbrl_reso_parser", esito)
     esito["prior_stato"] = candidato["prior_stato"]
     if len(candidato["anni"]) > 1:
         esito["anno_precedente"] = candidato["anni"][1]
@@ -333,7 +415,7 @@ def _prova_situazione_contabile(file_path: str, ocr_text: str | None) -> dict | 
         file_path, return_prior=True, text_override=testo or None)
     if not bs_raw or not ce_raw:
         return {"adottato": False, "parser": "situazione_contabile_parser", "esito": "vuoto"}
-    return _esito("situazione_contabile_parser", bs_raw, ce_raw, None)
+    return _esito("situazione_contabile_parser", bs_raw, ce_raw, None, documento=file_path)
 
 
 def _tentativo_classico(file_path: str, ocr_text: str | None = None) -> dict:
@@ -402,7 +484,7 @@ def _prova_fonti(file_path: str) -> dict | None:
         return None
     metodo = (candidati[0][2] or {}).get("method", "") if len(candidati[0]) > 2 else ""
     nome = "fonti_ago" if "ago" in str(metodo) else "fonti_legge"
-    esito = _esito(nome, candidati[0][0], candidati[0][1], None)
+    esito = _esito(nome, candidati[0][0], candidati[0][1], None, documento=file_path)
     if esito["adottato"]:
         if len(candidati) > 1 and candidati[1][0] is not None and candidati[1][1] is not None:
             precedente = _esito(nome, candidati[1][0], candidati[1][1], None)
@@ -433,6 +515,7 @@ def _prova_schema_generico(file_path: str) -> dict | None:
     if esito["adottato"] and candidato.get("prior_bs") is not None:
         esito["prior_bs"] = _adatta(candidato["prior_bs"])
         esito["prior_ce"] = _adatta(candidato["prior_ce"])
+        _precedente_con_tappo("schema_legge_generico", esito)
     if len(candidato.get("anni") or []) > 1:
         esito["anno_precedente"] = candidato["anni"][1]
     if candidato.get("prior_rifiuto"):

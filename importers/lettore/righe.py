@@ -17,7 +17,7 @@ from functools import cached_property
 import fitz
 
 from importers.lettore._ereditati import forma_strutturale, frase_aperta, intestazione
-from importers.lettore.colonne import Colonna, colonna_di, colonna_unica_vicina
+from importers.lettore.colonne import Colonna, colonna_di, colonna_unica_vicina, unisci_saldi
 _X0_MINIMO_CELLA = 150.0      # come `colonne._X0_MINIMO`: a sinistra c'e' la didascalia
 _DATA_NELLA_RIGA = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:\d{2}|\d{4})\b")
 from importers.lettore.geometria import Parola, RigaFisica, parole_pagina, righe_fisiche
@@ -163,13 +163,38 @@ def _normalizza(testo: str) -> str:
 
 
 _MENO_EURO = {"\u2212\u20ac", "-\u20ac", "\u2013\u20ac"}
+# Un importo coi decimali o le migliaia attaccato al filetto verticale della tabella («1.234,50-|», «|9.876,40»): il
+# meno in coda tocca il filetto e il text layer ne fa una parola sola (dicembre 2026)
+_FILETTO_ATTACCATO = re.compile(r"^(\|*)(.*\d[.,]\d.*?)(\|*)$")
+
+
+def _senza_filetti_attaccati(parole: list[Parola]) -> list[Parola]:
+    """Le parole con un filetto «|» attaccato a un importo, divise in filetto e importo: la parola intera non e' un
+    importo, e la cella si perdeva (o finiva nell'etichetta). Le x dei pezzi sono stimate sulla larghezza media dei
+    caratteri della parola; il filetto resta una parola sua. Solo se cio' che resta e' un importo con decimali o
+    migliaia: «|1» (il codice di un sottoconto) e «|COSTI» restano come sono."""
+    out: list[Parola] = []
+    for p in parole:
+        m = _FILETTO_ATTACCATO.match(p.testo)
+        if m is None or not (m.group(1) or m.group(3)) or leggi_importo(_normalizza(m.group(2))) is None:
+            out.append(p)
+            continue
+        passo = (p.x1 - p.x0) / len(p.testo)
+        x0 = p.x0 + passo * len(m.group(1))
+        x1 = p.x1 - passo * len(m.group(3))
+        if m.group(1):
+            out.append(Parola(p.x0, p.y0, x0, p.y1, m.group(1)))
+        out.append(Parola(x0, p.y0, x1, p.y1, m.group(2)))
+        if m.group(3):
+            out.append(Parola(x1, p.y0, p.x1, p.y1, m.group(3)))
+    return out
 
 
 def _ricuci(parole: list[Parola], stampati: dict[Parola, str]) -> list[Parola]:
     """Normalizza i token e ricuce la parentesi aperta staccata dall'importo («(» + «1.234,56)»). In
     `stampati` resta il testo come stampato di ogni parola cambiata, per `Importo.testo`."""
     out: list[Parola] = []
-    for originale in parole:
+    for originale in _senza_filetti_attaccati(parole):
         p = Parola(originale.x0, originale.y0, originale.x1, originale.y1, _normalizza(originale.testo))
         if p.testo != originale.testo:
             stampati[p] = originale.testo
@@ -607,6 +632,7 @@ def _pezzi_della_riga(r: RigaFisica, sezione: str, lettura: _Lettura, forme: lis
         celle, testo = _celle_del_lato(parole, lettura.colonne, lato, r.pagina, avvisi, stampati, lettura.intere,
                                        lettura.marcatori, lettura.negativi, lettura.segni_colonna,
                                        lettura.senza_migliaia)
+        celle = unisci_saldi(celle, lettura.colonne)       # il saldo avere accanto al saldo dare (`colonne`)
         _segni_fuori_profilo(celle, lettura.colonne, lettura.negativi, r.pagina, avvisi)
         # i filetti verticali in testa e in coda al lato («| 303.01000 RISERVE DI RIVALUTAZIONE |», budget_375) non
         # sono testo della riga: nascondono il codice e, da soli, fanno una riga vuota

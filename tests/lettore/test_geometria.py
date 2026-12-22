@@ -86,3 +86,16 @@ def test_parole_normali_e_due_lettere_restano():
     parole = [Parola(10, 0, 30, 8, "Fondo"), Parola(34, 0, 38, 8, "A"), Parola(42, 0, 47, 8, "B"),
               Parola(60, 0, 90, 8, "Crediti")]
     assert [p.testo for p in _ricompatta_lettere(parole)] == ["Fondo", "A", "B", "Crediti"]
+
+
+def test_grassetto_finto_la_parola_ripetuta_conta_una_volta(tmp_path):
+    # giro di dicembre 2026: un gestionale stampa il grassetto disegnando ogni parola due volte, spostata di tre
+    # decimi di punto. La seconda copia non e' testo: raddoppiava le celle e faceva vedere colonne fantasma.
+    from tests.lettore.pdf_sintetico import scrivi_pdf
+    p = tmp_path / "grassetto.pdf"
+    scrivi_pdf(p, [[(50, 100, "TOTALE"), (50.3, 100.3, "TOTALE"), (400, 100, "4.321,87"), (400.3, 100.3, "4.321,87"),
+                    (50, 120, "CASSA"), (400, 120, "10,00"), (430, 120, "10,00")]])
+    righe = _righe(p)
+    assert [w.testo for w in righe[0].parole] == ["TOTALE", "4.321,87"]
+    # due importi uguali in colonne diverse restano due
+    assert [w.testo for w in righe[1].parole] == ["CASSA", "10,00", "10,00"]

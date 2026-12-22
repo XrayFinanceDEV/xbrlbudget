@@ -129,3 +129,21 @@ def test_una_semplificata_in_perdita_con_testata_situazione_contabile_si_rifiuta
 def test_una_situazione_con_patrimonio_netto_non_e_una_semplificata():
     c = classify_bilancio(text=_SEMPLIFICATA_PERDITA + "PATRIMONIO NETTO\n10.000,00\n")
     assert c.subcategory != "contabilità semplificata"
+
+
+def test_l_ammortamento_abbreviato_non_fa_uno_stato_patrimoniale():
+    # «AMM.TO DELLE IMMOBILIZZAZIONI» e' la voce di ammortamento abbreviata, non un'immobilizzazione:
+    # un conto economico che la stampa resta un solo conto economico e si rifiuta col suo motivo.
+    testo = """
+    CONTO ECONOMICO AL 30/09
+    COSTI RICAVI
+    601000 MERCI C/ACQUISTI 10.000,00 501000 RICAVI DI VENDITA 30.000,00
+    680100 AMM.TO DELLE IMMOBILIZZAZIONI IMMATERIALI 1.000,00
+    680200 AMM.TI IMMOBILIZZAZIONI MATERIALI 2.000,00
+    UTILE DI ESERCIZIO 17.000,00
+    """
+
+    c = classify_bilancio(text=testo)
+
+    assert c.route == ROUTE_UNSUPPORTED
+    assert c.subcategory.startswith("C4/")

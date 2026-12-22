@@ -75,6 +75,13 @@ def completa(importi: dict[str, Decimal]) -> tuple[dict, dict]:
         dettagli = [d for d in detail_fields(aggregato) if d in pieni]
         if dettagli:
             pieni[aggregato] = pieni.get(aggregato, Decimal(0)) + sum((pieni[d] for d in dettagli), Decimal(0))
-    bs = {k: v.quantize(cent) for k, v in pieni.items() if k.startswith("sp")}
+    # D) rettifiche: l'aggregato e' rivalutazioni meno svalutazioni (non una somma, quindi fuori da
+    # ``aggregates_with_details``). Senza, un dettaglio scritto lasciava ce17 a zero e la verifica della
+    # gerarchia (``_aggregate_detail_differences``) segnava il foglio da rivedere (dicembre 2026). Un
+    # aggregato gia' scritto dal lettore resta com'e'.
+    rival, sval = pieni.get(NOMI["ce17a"]), pieni.get(NOMI["ce17b"])
+    if (rival is not None or sval is not None) and not pieni.get(NOMI["ce17"]):
+        pieni[NOMI["ce17"]] = (rival or Decimal(0)) - (sval or Decimal(0))
+    bs ={k: v.quantize(cent) for k, v in pieni.items() if k.startswith("sp")}
     ce = {k: v.quantize(cent) for k, v in pieni.items() if k.startswith("ce")}
     return bs, ce

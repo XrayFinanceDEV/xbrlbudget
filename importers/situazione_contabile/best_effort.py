@@ -549,27 +549,48 @@ def _be_adotta_orfani(rows: List[Tuple[str, str, Decimal]]) -> List[Tuple[str, s
     di quel mastro (budget_1478: «1201036 Carta prepagata» 112,49 sotto «360 Debiti verso
     banche» 5.128,88 = 5.016,39 + 112,49). Il prefisso del codice non decide la parentela:
     decide il totale stampato. Il codice dell'orfano si riscrive sotto quello del mastro, cosi'
-    la gerarchia per prefisso di _be_reclassify lo vede figlio e non lo conta due volte."""
+    la gerarchia per prefisso di _be_reclassify lo vede figlio e non lo conta due volte.
+
+    I figli del mastro sono anche quelli stampati DOPO l'orfano, fino alla radice successiva:
+    un «Erario c/IVA» col codice dei debiti tributari a meta' dei crediti e una banca fra i
+    finanziamenti spiegano il mastro solo coi conti che li seguono. E un orfano che vale
+    al centesimo il conto subito sopra, senza figli e dentro un mastro che i suoi conti gia'
+    spiegano, e' il partitario di quel conto («5101015 Fatture da ricevere 20,00» /
+    «880077 <fornitore> 20,00»): si riscrive sotto quel conto, che lo contiene gia'."""
     codici = [c for c, _, _ in rows]
+    tol = Decimal("0.005")
 
     def discende(o, c):
         return o != c and len(o) > len(c) and o.startswith(c)
 
+    def radice(x):
+        return not any(discende(x, o) for o in codici)
+
+    def orfano(x):
+        return not any(discende(x, o) or discende(o, x) for o in codici)
+
     out = list(rows)
     for i, (c, d, a) in enumerate(rows):
-        if any(discende(c, o) or discende(o, c) for o in codici):
+        if not orfano(c):
             continue
         for j in range(i - 1, -1, -1):
             r, _rd, ra = rows[j]
-            if any(discende(r, o) for o in codici):
+            if not radice(r):
                 continue                      # non e' una radice: si risale
-            figli = [x for x in rows[j + 1:i] if discende(x[0], r)]
+            fine = next((k for k in range(i + 1, len(rows))
+                         if radice(rows[k][0]) and not orfano(rows[k][0])), len(rows))
+            figli = [x for x in rows[j + 1:fine] if discende(x[0], r)]
             if not figli:
                 break
             diretti = [x for x in figli if not any(discende(x[0], y[0]) for y in figli)]
             somma = sum((x[2] for x in diretti), Decimal(0))
-            if abs(somma - ra) > Decimal("0.005") and abs(somma + a - ra) <= Decimal("0.005"):
+            if abs(somma - ra) > tol and abs(somma + a - ra) <= tol:
                 out[i] = (r + "~" + c, d, a)
+            elif abs(somma - ra) <= tol and i - 1 > j:
+                p, _pd, pa = rows[i - 1]
+                if (discende(p, r) and abs(pa - a) <= tol and a
+                        and not any(discende(o, p) for o in codici)):
+                    out[i] = (p + "~" + c, d, a)
             break
     return out
 
@@ -671,6 +692,26 @@ def _be_amount(up: str) -> Optional[Decimal]:
     m = re.search(r'(-?\d{1,3}(?:\.\d{3})*,\d{2})', up)
     return _parse_amount(m.group(1)) if m else None
 
+_MARCATORI_DI_TESTATA = ('SEZIONI CONTRAPPOSTE', 'BILANCIO DI VERIFICA')
+# A heading sits in the top quarter of the page, or is short wherever it is; a sentence of a
+# footnote is neither (the running title «Stato Patrimoniale e Conto Economico a Sezioni
+# Contrapposte - dal ... al ...» is long but at the top).
+_TESTATA_ALTEZZA = 0.25
+_TESTATA_PAROLE = 8
+
+
+def _in_intestazione(page) -> bool:
+    altezza = page.rect.height or 1.0
+    for blocco in page.get_text("dict").get("blocks", []):
+        for riga in blocco.get("lines", []):
+            testo = "".join(s.get("text", "") for s in riga.get("spans", [])).upper()
+            if not any(m in testo for m in _MARCATORI_DI_TESTATA):
+                continue
+            if riga["bbox"][1] / altezza <= _TESTATA_ALTEZZA or len(testo.split()) <= _TESTATA_PAROLE:
+                return True
+    return False
+
+
 def is_contrapposte_file(file_path: str) -> bool:
     """Coordinate-based detector for 2-physical-column 'sezioni contrapposte'
     trial-balance dumps. Distinguishes them from standard single-column IV-CEE
@@ -684,9 +725,12 @@ def is_contrapposte_file(file_path: str) -> bool:
     try:
         head = "".join(p.get_text() for p in doc[:3]).upper()
         # Strong textual markers are unique to trial-balance / contrapposte dumps
-        # and never appear in standard IV-CEE statements.
-        if ('SEZIONI CONTRAPPOSTE' in head or 'BILANCIO DI VERIFICA' in head
-                or 'TOTALE A PAREGGIO' in head):
+        # and never appear in standard IV-CEE statements - as HEADINGS. «Bilancio di
+        # verifica» and «sezioni contrapposte» count only in a heading line
+        # (_in_intestazione): a legal schema may cite its source in a footnote, «Schema
+        # costruito dal bilancio di verifica al ...» (dicembre 2026), and that sentence
+        # made it a contrapposte. «Totale a pareggio» is a row label: anywhere.
+        if 'TOTALE A PAREGGIO' in head or any(_in_intestazione(p) for p in doc[:3]):
             return True
         # Otherwise require, ON THE SAME PAGE: (a) account codes clustered in two
         # horizontal bands AND (b) ATTIVITA'/PASSIVITA' column headers side by

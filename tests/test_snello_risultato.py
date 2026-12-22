@@ -60,3 +60,25 @@ def test_has_account_code_falso_senza_codice_davanti():
     assert not has_account_code("Risultato d'esercizio")
     assert not has_account_code("")
     assert not has_account_code(None)
+
+
+# --- Giro di dicembre 2026 (Batch 2, segni e codici conto). Cifre e nomi inventati. ---------
+
+
+def test_sign_by_caption_con_utili_e_perdite_vale_il_segno_stampato():
+    """«Utili (perdite) portati a nuovo» nomina entrambi: la didascalia dice la voce, non il
+    segno. Prima ogni didascalia con PERDIT diventava negativa, e un utile portato a nuovo
+    stampato positivo spostava il passivo di 2x l'importo (slug segno-utili-perdite-portati)."""
+    assert sign_by_caption("VIII - Utili (perdite) portati a nuovo", D("700")) == D("700")
+    assert sign_by_caption("VIII - Utili (perdite) portati a nuovo", D("-700")) == D("-700")
+    assert sign_by_caption("UTILE/PERDITA ESERCIZI PRECEDENTI", D("-40")) == D("-40")
+
+
+def test_has_account_code_vuole_almeno_una_cifra():
+    """«**** PERDITA DI ESERCIZIO» e' la riga di pareggio col marcatore di totale del
+    gestionale, non un conto: presa per conto finiva al pregresso e la perdita entrava due
+    volte (slug asterischi-come-codice-conto). Un codice con asterischi e cifre resta un codice."""
+    assert not has_account_code("**** PERDITA DI ESERCIZIO")
+    assert not has_account_code("*** UTILE DI ESERCIZIO")
+    assert not has_account_code("./ Utile")
+    assert has_account_code("14/00/*** CREDITI V/CLIENTI")

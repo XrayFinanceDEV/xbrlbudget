@@ -878,7 +878,8 @@ _RIFIUTI = [   # (tipo, atteso?, frammento del messaggio) - il primo che combaci
     ("servizio non raggiungibile", False, "Anthropic API error"),
     ("servizio non raggiungibile", False, "ANTHROPIC_API_KEY"),
     ("scansione illeggibile", False, "l'OCR non ha riconosciuto testo"),
-    ("scansione illeggibile", False, "l'OCR non ha ricostruito"),
+    ("scansione illeggibile", False, "l'OCR non ha ricostruito"),   # dicitura fino al 2026-12-22
+    ("scansione illeggibile", False, "è una scansione contabile"),
     ("estrazione vuota", False, "nessun dato contabile"),
     ("estrazione vuota", False, "Nessun dato estratto dal documento"),
     ("passivo mancante", False, "Lettura del passivo mancante"),

@@ -14,6 +14,7 @@ from importers.situazione_contabile.regole import (
     _CE_AMMORTAMENTO_RE, _CE_HIER_SUBPARENT, _CREDIT_FIELD, _DEBT_FIELD, _RISERVA_FIELD, _ce09_dal_dettaglio,
     _classify_ce_costi, _classify_ce_costi_foglia, _classify_ce_ricavi, _classify_sp_attivo,
     _classify_sp_passivo, _credit_type, _debt_type, _kw_any, _kw_match, _natura_unanime,
+    _variazione_fondo_senza_famiglia,
     _rimanenze_dal_dettaglio, _riserva_type, _sp02_detail_field, _sp03_detail_field, _sp04_detail_field,
     _sp05_detail_field, _sp14_detail_field, _spesa_capitalizzata_orfana,
 )
@@ -58,11 +59,14 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
     typed_debt_breve = {k: Decimal('0') for k in 'abcdefg'}
     typed_debt_oltre = {k: Decimal('0') for k in 'abcdefg'}
     typed_credit_breve = {k: Decimal('0') for k in 'aefg'}
+    # imposte anticipate senza scadenza nel conto: oltre 12 mesi (regola D14, sotto)
+    typed_credit_lungo = {'f': Decimal('0')}
     typed_credit_deduction = {k: Decimal('0') for k in 'aefg'}
     typed_riserve = {k: Decimal('0') for k in 'abcdeg'}
     # Gross fixed-asset details and their matching depreciation funds.  These
     # remain description-driven: account numbers vary across ERP products.
     typed_fixed_gross: Dict[str, Decimal] = defaultdict(Decimal)
+    variazioni_fondo: List[Decimal] = []   # variazioni del fondo che non nominano il cespite
     typed_fixed_depr: Dict[str, Decimal] = defaultdict(Decimal)
     typed_direct_assets: Dict[str, Decimal] = defaultdict(Decimal)
     typed_fondi_rischi: Dict[str, Decimal] = defaultdict(Decimal)
@@ -178,6 +182,14 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
             elif field == 'sp09':
                 bank_dare += entry.amount
             else:
+                if (field == 'sp06' and _credit_type(desc_upper) == 'f'
+                        and 'ENTRO' not in desc_upper):
+                    # Imposte anticipate senza scadenza stampata nel conto: oltre 12 mesi, sp07f
+                    # (regola D14 del proprietario, estesa a ogni lettore il 2026-12-22, come il
+                    # lettore). Prima restavano fra i crediti a breve.
+                    bs['sp07'] = bs.get('sp07', Decimal('0')) + entry.amount
+                    typed_credit_lungo['f'] += entry.amount
+                    return
                 bs[field] = bs.get(field, Decimal('0')) + entry.amount
                 # Typed depth: crediti breve by debtor type (clienti/tributari/altri)
                 if field == 'sp06':
@@ -192,6 +204,11 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
         # =================================================================
         if entry.section == 'passivo':
             field = _classify_sp_passivo(desc_upper)
+            if _variazione_fondo_senza_famiglia(desc_upper):
+                # nessun cespite nominato (le parole chiave la davano ai debiti): alla categoria
+                # piu' grande, a fine lettura (sotto)
+                variazioni_fondo.append(entry.amount)
+                return
             if field == 'depr_sp02':
                 depr_sp02 += entry.amount
                 detail = _sp02_detail_field(desc_upper)
@@ -500,16 +517,42 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
             _det = _sp02_detail_field(_d)
             if _det:
                 typed_fixed_gross[_det] += _amt
-    bs['sp02'] = bs.get('sp02', Decimal('0')) + max(Decimal('0'), gross_sp02 - depr_sp02)
-    bs['sp03'] = bs.get('sp03', Decimal('0')) + max(Decimal('0'), gross_sp03 - depr_sp03)
+    # Una variazione del fondo ammortamento che non nomina il cespite va sulla categoria di
+    # immobilizzazioni con l'importo lordo piu' grande, dello stesso foglio (decisione del
+    # proprietario 2026-12-22): il dettaglio piu' grande se i cespiti ne hanno, altrimenti la
+    # macro (immateriali o materiali) piu' grande.
+    if variazioni_fondo:
+        _var = sum(variazioni_fondo, Decimal('0'))
+        _lordi = {d: g for d, g in typed_fixed_gross.items() if g > 0}
+        if _lordi:
+            _det = max(sorted(_lordi), key=lambda d: _lordi[d])
+            typed_fixed_depr[_det] += _var
+            _macro = _det[:4]
+        else:
+            _macro = 'sp02' if gross_sp02 > gross_sp03 else 'sp03'
+        if _macro == 'sp02':
+            depr_sp02 += _var
+        else:
+            depr_sp03 += _var
+
+    # Un'immobilizzazione netta negativa nel suo insieme (il fondo supera il costo) resta
+    # negativa com'e', dettagli compresi: decisione del proprietario 2026-12-22, dichiarata
+    # dall'avviso «IMMOBILIZZAZIONI NEGATIVE». Prima si azzerava e l'eccedenza diventava
+    # sbilancio. Con l'aggregato positivo nulla cambia.
+    negative = {k for k, netto in (('sp02', gross_sp02 - depr_sp02), ('sp03', gross_sp03 - depr_sp03))
+                if netto < 0}
+    for _k, _netto in (('sp02', gross_sp02 - depr_sp02), ('sp03', gross_sp03 - depr_sp03)):
+        bs[_k] = bs.get(_k, Decimal('0')) + (_netto if _k in negative else max(Decimal('0'), _netto))
 
     # Emit only source-supported IV-CEE details.  Each depreciation fund is
     # subtracted from the same semantic asset family; an unknown caption stays
     # visible as a hierarchy difference instead of being invented as "altri".
-    for detail, gross in typed_fixed_gross.items():
-        bs[detail] = bs.get(detail, Decimal('0')) + max(
-            Decimal('0'), gross - typed_fixed_depr.get(detail, Decimal('0'))
-        )
+    for detail in list(typed_fixed_gross) + [d for d in typed_fixed_depr if d not in typed_fixed_gross]:
+        netto = typed_fixed_gross.get(detail, Decimal('0')) - typed_fixed_depr.get(detail, Decimal('0'))
+        if detail[:4] in negative:
+            bs[detail] = bs.get(detail, Decimal('0')) + netto
+        elif detail in typed_fixed_gross:
+            bs[detail] = bs.get(detail, Decimal('0')) + max(Decimal('0'), netto)
     for detail, amount in typed_direct_assets.items():
         bs[detail] = bs.get(detail, Decimal('0')) + amount
     for detail, amount in typed_fondi_rischi.items():
@@ -525,7 +568,8 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
     # for the best-effort path. Cap the applied fondi at the gross asset present, so
     # the anchor reduction never exceeds the gross immobilizzazioni (a fondo without
     # a matching asset — the clamp case above — must not shrink the declared anchor).
-    _netted = min(depr_sp02, gross_sp02) + min(depr_sp03, gross_sp03)
+    _netted = (depr_sp02 if 'sp02' in negative else min(depr_sp02, gross_sp02)) \
+        + (depr_sp03 if 'sp03' in negative else min(depr_sp03, gross_sp03))
 
     # Banks
     bs['sp09'] = bs.get('sp09', Decimal('0')) + bank_dare
@@ -618,10 +662,12 @@ def build_iv_cee(entries: List[Entry], default_ce: bool = False) -> Tuple[Dict[s
         bs[_CREDIT_FIELD['breve'][letter]] = amt
     for letter, amt in typed_riserve.items():
         bs[_RISERVA_FIELD[letter]] = amt
-    # Crediti lungo (sp07): not typed by this parser — expose the aggregate as 'altri'
-    # so the sub-row reconciles (clienti/tributari lungo are rare in trial balances).
-    if bs.get('sp07', Decimal('0')):
-        bs['sp07g_crediti_altri_lungo'] = bs['sp07']
+    # Crediti lungo (sp07): typed only for the imposte anticipate (D14) — the rest is exposed
+    # as 'altri' so the sub-row reconciles (clienti/tributari lungo are rare in trial balances).
+    if typed_credit_lungo['f']:
+        bs[_CREDIT_FIELD['lungo']['f']] = typed_credit_lungo['f']
+    if bs.get('sp07', Decimal('0')) - typed_credit_lungo['f']:
+        bs['sp07g_crediti_altri_lungo'] = bs['sp07'] - typed_credit_lungo['f']
 
     # Defaults
     for i in range(1, 19):

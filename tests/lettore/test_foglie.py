@@ -5,7 +5,7 @@ from importers.lettore import leggi_pdf
 from importers.lettore.foglie import (_fine_finestra, _livelli_eco, _scorri, ancore, colonne_utili,
                                        foglie_contabili)
 from tests.lettore.pdf_sintetico import scrivi_pdf
-from tests.lettore.test_righe import _INTERI, _riempi
+from tests.lettore.test_righe import _INTERI, _a_destra, _riempi
 from tests.lettore.test_totali import _righe
 
 
@@ -112,7 +112,7 @@ def test_righe_della_nota_escluse(tmp_path):
 
 
 def _con_date(voci_dx=(), prima=True):
-    return [(50, 100, "STATO PATRIMONIALE"), (480, 118, "31/12/2025"), (560, 118, "31/12/2024")]
+    return [(50, 100, "STATO PATRIMONIALE"), _a_destra(480, 118, "31/12/2025"), _a_destra(560, 118, "31/12/2024")]
 
 
 def test_colonne_utili(tmp_path):
@@ -123,9 +123,30 @@ def test_colonne_utili(tmp_path):
     assert colonne_utili(solo) == (0, None)
 
 
+def test_colonne_senza_data_non_si_indovinano(tmp_path):
+    # due colonne di valori senza una data e senza una testata che ne dica il ruolo: la piu' a sinistra non e' la
+    # corrente per posizione (dicembre 2026: il saldo iniziale, il dare, la colonna «Dettaglio» lo diventavano)
+    import pytest
+    from importers.lettore.foglie import ColonnaNonDeterminata
+
+    doc = _doc(tmp_path, [(50, 100, "STATO PATRIMONIALE")] + _riempi(140, n=8))
+    with pytest.raises(ColonnaNonDeterminata, match="colonna corrente non determinata"):
+        colonne_utili(doc)
+
+
+def test_stessa_data_su_due_colonne_vale_la_prima_delle_piu_recenti(tmp_path):
+    # tre colonne, le prime due con la stessa data piu' recente (parziali e totali dello stesso periodo): la corrente
+    # e' una di quelle due, mai quella piu' vecchia stampata per prima
+    voci = [(50, 100, "STATO PATRIMONIALE"), _a_destra(400, 118, "31/12/2024"), _a_destra(480, 118, "31/12/2025"),
+            _a_destra(560, 118, "31/12/2025")] + _riempi(140, n=8, colonne=(400, 480, 560))
+    doc = _doc(tmp_path, voci)
+    corrente, precedente = colonne_utili(doc)
+    assert doc.colonne[corrente].fine.year == 2025 and doc.colonne[precedente].fine.year == 2024
+
+
 def test_differenza_e_percentuale_mai_scelte(tmp_path):
-    voci = [(50, 100, "STATO PATRIMONIALE"), (400, 118, "31/12/2025"), (480, 118, "31/12/2024"),
-            (560, 118, "Differenza")] + _riempi(140, n=8, colonne=(400, 480, 560))
+    voci = [(50, 100, "STATO PATRIMONIALE"), _a_destra(400, 118, "31/12/2025"), _a_destra(480, 118, "31/12/2024"),
+            _a_destra(560, 118, "Differenza")] + _riempi(140, n=8, colonne=(400, 480, 560))
     doc = _doc(tmp_path, voci)
     corrente, precedente = colonne_utili(doc)
     assert doc.colonne[corrente].ruolo == "esercizio" and doc.colonne[precedente].ruolo == "esercizio"
@@ -289,7 +310,8 @@ def _contrapposte_con_precedente():
           ("Fornitori Beta", "420,00", "411,00"), ("Mutuo banca", "520,00", "512,00"),
           ("Debiti tributari", "500,00", "493,00"), ("Debiti vari", "100,00", "93,00")]
     voci = [(40, 100, "STATO PATRIMONIALE"), (40, 120, "Attivo"), (310, 120, "Passivo"),
-            (200, 118, "31/12/2025"), (280, 118, "31/12/2024"), (480, 118, "31/12/2025"), (560, 118, "31/12/2024")]
+            _a_destra(200, 129, "31/12/2025"), _a_destra(280, 129, "31/12/2024"), _a_destra(480, 129, "31/12/2025"),
+            _a_destra(560, 129, "31/12/2024")]
     for k, ((a, c, p), (b, ic, ip)) in enumerate(zip(sx, dx)):
         y = 140 + 14 * k
         voci += [(40, y, a), (200, y, c), (280, y, p), (310, y, b), (480, y, ic), (560, y, ip)]
@@ -435,7 +457,7 @@ def test_lettera_dare_avere_dopo_il_saldo_decide_il_lato(tmp_path):
 
 def test_costi_stampati_col_meno_arrivano_positivi(tmp_path):
     # 1470: tutto il conto economico stampa i costi tra parentesi: e' la convenzione del documento (F3-1: segno normale)
-    voci = [(50, 100, "CONTO ECONOMICO")]
+    voci = [(50, 100, "CONTO ECONOMICO"), _a_destra(480, 112, "31/12/2025"), _a_destra(560, 112, "31/12/2024")]
     righe = [("A) Valore della produzione", None), ("1) Ricavi delle vendite e delle prestazioni", "9.000,00")]
     righe += [("B) Costi della produzione", None)] + [(f"7) Per servizi {k}", f"({(k + 1) * 100},00)".replace(
         "(100,00)", "(1.100,00)")) for k in range(6)]
@@ -476,7 +498,8 @@ def test_due_tabelle_affiancate_non_hanno_l_attivo_a_sinistra(tmp_path):
 # --- Task 2b, fix round 1 ------------------------------------------------------------------------------------------
 
 def _ce_con_costi(valori_costi, totale):
-    voci = [(50, 100, "CONTO ECONOMICO"), (50, 124, "B) Costi della produzione")]
+    voci = [(50, 100, "CONTO ECONOMICO"), (50, 124, "B) Costi della produzione"), _a_destra(480, 112, "31/12/2025"),
+            _a_destra(560, 112, "31/12/2024")]
     righe = [(f"7) Per servizi {k}", v) for k, v in enumerate(valori_costi)]
     righe.append(("Totale 7) Per servizi", totale))
     for k, (e, v) in enumerate(righe):
@@ -568,6 +591,60 @@ def test_voci_sorelle_di_pari_importo_restano_due_foglie(tmp_path):
                         ("E) Altre voci", "31,00"), ("F) Altre voci due", "13,00"), ("G) Altre voci tre", "7,00")])
     nomi = {f.etichetta for f in foglie_contabili(_doc(tmp_path, voci), 0)}
     assert {"B) Immobilizzazioni", "C) Attivo circolante"} <= nomi
+
+
+def test_verso_dal_totale_attraverso_una_catena_di_un_solo_membro(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): i ricavi stampati dopo i costi sotto il titolo «RICAVI», che li somma,
+    # e poi «TOTALE RICAVI» con lo stesso importo. La catena «TOTALE RICAVI» -> «RICAVI» ha un solo membro (resta
+    # un'ipotesi per le somme), ma per il verso vale come il padre: senza, i ricavi restavano senza verso.
+    voci = [(50, 100, "CONTO ECONOMICO")] + _righe(140, [
+        ("Materie prime", "1.100,00"), ("Servizi vari", "2.300,00"),
+        ("TOTALE COSTI", "3.400,00"),
+        ("RICAVI", "9.500,00"), ("Vendite prodotti", "9.000,00"), ("Fitti attivi", "500,00"),
+        ("TOTALE RICAVI", "9.500,00")])
+    doc = _doc(tmp_path, voci)
+    foglie = _per_etichetta(f for f in foglie_contabili(doc, 0) if f.sezione == "CE")
+    assert {foglie[e].verso_ce for e in ("Vendite prodotti", "Fitti attivi")} == {"ricavo"}
+    assert "RICAVI" not in foglie
+
+
+def test_quadro_di_riepilogo_in_calce_non_da_foglie(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): l'elenco a colonna unica chiude con un quadro «RISULTATO D'ESERCIZIO»
+    # che ripete i totali dei prospetti (ATTIVO, PASSIVO, UTILE STATO PATRIMONIALE, COSTI, RICAVI, UTILE CONTO
+    # ECONOMICO). Sono ripetizioni di totali stampati, mai conti: contate, non avevano sezione e il pareggio non si
+    # poteva verificare.
+    voci = [(50, 100, "STATO PATRIMONIALE")] + _righe(130, [
+        ("Cassa", "1.000,00"), ("Banca", "500,00"), ("TOTALE ATTIVO", "1.500,00"),
+        ("Capitale sociale", "1.000,00"), ("Debiti v/fornitori", "200,00"), ("TOTALE PASSIVO", "1.200,00"),
+        ("UTILE STATO PATRIMONIALE", "300,00")]) + [(50, 250, "CONTO ECONOMICO")] + _righe(270, [
+        ("Servizi vari", "700,00"), ("TOTALE COSTI", "700,00"), ("UTILE CONTO ECONOMICO", "300,00"),
+        ("Vendite prodotti", "1.000,00"), ("TOTALE RICAVI", "1.000,00")]) + [(50, 360, "RISULTATO D'ESERCIZIO")] \
+        + _righe(380, [("ATTIVO", "1.500,00"), ("PASSIVO", "1.200,00"), ("UTILE STATO PATRIMONIALE", "300,00"),
+                       ("COSTI", "700,00"), ("RICAVI", "1.000,00"), ("UTILE CONTO ECONOMICO", "300,00")])
+    doc = _doc(tmp_path, voci)
+    etichette = [f.etichetta for f in foglie_contabili(doc, 0)]
+    assert {"PASSIVO", "ATTIVO"}.isdisjoint(etichette)
+    assert {"Cassa", "Banca", "Capitale sociale", "Debiti v/fornitori", "Servizi vari"} <= set(etichette)
+
+
+def test_titolo_di_lato_ristampato_col_totale_non_e_una_foglia(tmp_path):
+    # Giro di dicembre 2026 (cifre inventate): «ATTIVO 1.500,00» in testa alla pagina col totale dell'attivo che il
+    # documento stampa anche in fondo: e' una ripetizione, contata triplicava l'attivo.
+    pagina1 = [(50, 100, "STATO PATRIMONIALE"), (50, 116, "ATTIVO"), (400, 116, "1.500,00")] + _righe(140, [
+        ("Impianti", "700,00"), ("Fondo ammortamento impianti", "-200,00"), ("Clienti", "400,00")])
+    pagina2 = [(50, 116, "ATTIVO"), (400, 116, "1.500,00")] + _righe(140, [
+        ("Cassa", "100,00"), ("Banca", "500,00"), ("TOTALE ATTIVO", "1.500,00")])
+    doc = _doc(tmp_path, None, pagine=[pagina1, pagina2])
+    etichette = [f.etichetta for f in foglie_contabili(doc, 0)]
+    assert "ATTIVO" not in etichette
+    assert {"Impianti", "Clienti", "Cassa", "Banca"} <= set(etichette)
+
+
+def test_risultato_col_nome_del_prospetto_e_la_riga_del_risultato():
+    from importers.lettore.foglie import e_riga_del_risultato
+    assert e_riga_del_risultato("UTILE STATO PATRIMONIALE")
+    assert e_riga_del_risultato("Perdita conto economico")
+    assert not e_riga_del_risultato("Utile su cambi")
 
 
 def _due_titoli(passivo):
@@ -1214,3 +1291,118 @@ def test_verso_dal_totale_stampato_del_blocco_su_colonna_unica(tmp_path):
     assert {foglie[e].verso_ce for e in ("Materie prime", "Servizi vari", "Personale")} == {"costo"}
     assert {foglie[e].verso_ce for e in ("Vendite prodotti", "Fitti attivi", "Acqua")} == {"ricavo"}
     assert foglie["Acqua"].importo == Decimal("40.00")
+
+
+# --- dicembre 2026, giro 2 (lotto C) -----------------------------------------------------------------------------------
+
+def _due_colonne(valori_a, valori_b):
+    voci = [(50, 100, "STATO PATRIMONIALE")]
+    for k, (a, b) in enumerate(zip(valori_a, valori_b)):
+        y = 140 + k * 14
+        voci.append((50, y, f"Voce {k + 1}"))
+        voci += [(x, y, v) for x, v in ((480, a), (560, b)) if v is not None]
+    return voci
+
+
+_STESSI = ["1.234,56", "500,00", "98.765,43", "12,30", "4.500,00", "777,77"]
+
+
+def test_colonne_che_stampano_gli_stessi_numeri_sono_un_valore(tmp_path):
+    # «Rettifiche · Importazione · Differenza» con la differenza sempre zero: lo stesso numero su ogni riga, quindi un
+    # valore solo e nessun esercizio precedente
+    doc = _doc(tmp_path, _due_colonne(_STESSI, _STESSI))
+    assert colonne_utili(doc) == (0, None)
+
+
+def test_colonne_quasi_uguali_restano_non_determinate(tmp_path):
+    import pytest
+    from importers.lettore.foglie import ColonnaNonDeterminata
+
+    diversi = _STESSI[:3] + ["13,30"] + _STESSI[4:]
+    with pytest.raises(ColonnaNonDeterminata):
+        colonne_utili(_doc(tmp_path, _due_colonne(_STESSI, diversi), "d.pdf"))
+    # un importo in una sola delle due colonne: puo' essere un esercizio che non l'aveva, non si sceglie
+    with pytest.raises(ColonnaNonDeterminata):
+        colonne_utili(_doc(tmp_path, _due_colonne(_STESSI, _STESSI[:5] + [None]), "s.pdf"))
+
+
+def test_saldo_dare_e_saldo_avere_letti_come_un_saldo(tmp_path):
+    # «SALDO DARE · SALDO AVERE»: ogni conto in una delle due colonne secondo il suo lato; le foglie e i totali generali
+    # col segno normale del loro lato, il passivo come l'attivo
+    from tests.lettore.test_righe import _a_destra
+
+    voci = [(50, 100, "STATO PATRIMONIALE"), (30, 120, "CONTO"), (70, 120, "DESCRIZIONE"),
+            _a_destra(480, 120, "SALDO DARE"), _a_destra(560, 120, "SALDO AVERE")]
+    conti = [("Impianti", "800,00", None), ("Crediti verso clienti", "150,00", None), ("Banca", "50,00", None),
+             ("TOTALE ATTIVITA'", "1.000,00", None), ("Capitale sociale", None, "600,00"),
+             ("Debiti verso fornitori", None, "250,00"), ("Debiti tributari", None, "100,00"),
+             ("TOTALE PASSIVITA'", None, "950,00"), ("UTILE DI ESERCIZIO", None, "50,00"),
+             ("TOTALE A PAREGGIO", "1.000,00", "1.000,00")]
+    for k, (nome, dare, avere) in enumerate(conti):
+        y = 140 + k * 14
+        voci.append((50, y, nome))
+        voci += [(x, y, v) for x, v in ((480, dare), (560, avere)) if v is not None]
+    doc = _doc(tmp_path, voci)
+    assert colonne_utili(doc) == (0, None)
+    foglie = _per_etichetta(foglie_contabili(doc, 0))
+    assert (foglie["Banca"].lato_sp, foglie["Banca"].importo) == ("A", Decimal("50.00"))
+    assert (foglie["Debiti verso fornitori"].lato_sp, foglie["Debiti verso fornitori"].importo) == \
+        ("P", Decimal("250.00"))
+    generali = {a.chiave: a.importo for a in ancore(doc, 0) if a.chiave in ("attivo", "passivo")}
+    assert generali == {"attivo": Decimal("1000.00"), "passivo": Decimal("950.00")}
+
+
+# --- Decisioni del proprietario 2026-12-22 (lotto F, cifre inventate) -------------------------------------------
+
+def _elenco_di_conti(tmp_path, conti):
+    voci = [(50, 100, "STATO PATRIMONIALE")]
+    for k, (nome, importo) in enumerate(conti):
+        y = 140 + k * 14
+        voci.append((50, y, nome))
+        if importo is not None:
+            voci.append((480, y, importo))
+    return _doc(tmp_path, voci)
+
+
+def test_subtotale_ad_asterischi_che_non_somma_non_e_una_foglia(tmp_path):
+    # n. 5: «20/05/**» stampa 999,00 ma i suoi conti sommano 350,00 (conti provvisori non stampati): si ignora
+    doc = _elenco_di_conti(tmp_path, [
+        ("10/05/001 IMPIANTI", "800,00"), ("10/05/002 MACCHINARI", "200,00"), ("10/05/** IMMOBILIZZAZIONI", "1.000,00"),
+        ("20/05/001 BANCA ALFA", "100,00"), ("20/05/002 BANCA BETA", "250,00"), ("20/05/** DEPOSITI BANCARI", "999,00"),
+        ("22/05/001 CASSA", "50,00"), ("22/05/** DENARO IN CASSA", "50,00")])
+    nomi = {f.etichetta for f in foglie_contabili(doc, 0)}
+    assert "BANCA ALFA" in nomi and "BANCA BETA" in nomi and "CASSA" in nomi
+    assert not any("DEPOSITI" in n or "IMMOBILIZZAZIONI" in n for n in nomi)
+
+
+def test_conti_d_ordine_fuori_dal_prospetto(tmp_path):
+    # n. 6: sotto il titolo «CONTI D'ORDINE» nessuna foglia, fino al titolo del conto economico
+    doc = _elenco_di_conti(tmp_path, [("Impianti", "830,00"), ("Banca", "170,00"), ("Capitale", "610,00"),
+                                      ("Fornitori", "390,00"), ("CONTI D'ORDINE", None),
+                                      ("Fideiussioni prestate", "700,00"), ("Beni di terzi", "300,00"),
+                                      ("CONTO ECONOMICO", None), ("Vendite", "900,00"), ("Servizi", "100,00")])
+    nomi = {f.etichetta for f in foglie_contabili(doc, 0)}
+    assert {"Impianti", "Banca", "Vendite", "Servizi"} <= nomi
+    assert not nomi & {"Fideiussioni prestate", "Beni di terzi"}
+
+
+def test_conti_d_ordine_col_titolo_a_cavallo_dei_due_lati(tmp_path):
+    # n. 6: sulle sezioni contrapposte il titolo sta a cavallo del confine e le righe lo spezzano («CONTI» a sinistra,
+    # «D'ORDINE» a destra): prima la garanzia, a un solo lato, era una foglia senza sezione
+    sx = [("Impianti", "830,00"), ("Crediti verso clienti", "420,00"), ("Banca", "170,00"), ("Cassa", "35,00")]
+    dx = [("Capitale sociale", "610,00"), ("Debiti verso fornitori", "390,00"), ("Debiti tributari", "155,00"),
+          ("Utile d'esercizio", "300,00")]
+    p1 = [(40, 100, "STATO PATRIMONIALE"), (40, 120, "Attivita'"), (310, 120, "Passivita'")]
+    for k, ((a, ia), (b, ib)) in enumerate(zip(sx, dx)):
+        y = 140 + 14 * k
+        p1 += [(40, y, a), (280, y, ia), (310, y, b), (560, y, ib)]
+    p1 += [(40, 196, "Totale attivita'"), (280, 196, "1.455,00"), (310, 196, "Totale passivita'"),
+           (560, 196, "1.455,00")]
+    p2 = [(250, 100, "CONTI D'ORDINE"), (40, 120, "Attivita'"), (310, 120, "Passivita'"),
+          (40, 140, "Fideiussioni prestate"), (280, 140, "700,00"), (40, 154, "Totale attivita'"),
+          (280, 154, "700,00"), (310, 154, "Totale passivita'")]
+    doc = _doc(tmp_path, None, pagine=[p1, p2])
+    corrente, _ = colonne_utili(doc)
+    nomi = {f.etichetta for f in foglie_contabili(doc, corrente)}
+    assert {"Impianti", "Banca", "Debiti tributari"} <= nomi
+    assert "Fideiussioni prestate" not in nomi

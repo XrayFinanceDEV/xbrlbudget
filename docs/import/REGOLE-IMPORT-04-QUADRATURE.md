@@ -114,7 +114,7 @@ in Rettifiche su un file che non ha uno stato patrimoniale leggibile.
 
 | # | Condizione | Messaggio | Duro o avviso |
 |---|---|---|---|
-| 1 | il documento è una scansione | "*Il documento è una scansione contabile, ma l'OCR non ha ricostruito in modo affidabile colonne, gerarchie e totali…*" — il file **non** viene dichiarato sbilanciato. **Eccezione** (2026-10-14): uno schema di legge le cui cifre ha letto la vision sulle immagini, non un testo OCR, si importa con l'avviso "*BILANCIO SBILANCIATO: le cifre sono lette dalle immagini della scansione…*" — è un errore di lettura correggibile in Rettifiche (ERREGI 30/09/2026: la stessa scansione una volta su tre usciva con 1.000 in meno sull'attivo) ; e qualunque scansione letta dall'OCR (MinerU o locale) con uno scarto entro il **5%** del totale (`_SCANSIONE_SBILANCIO_AMMESSO`, lo scarto peggiore fra aggregati e totali dichiarati) si importa con l'avviso "*…scansione letta dall'OCR, lo Stato Patrimoniale non quadra di…*" (decisione del proprietario, 2026-10-14: si blocca il previsionale, mai il salvataggio) | duro oltre il 5% (avviso se cifre da vision o scarto entro il 5%) |
+| 1 | il documento è una scansione | "*Il documento è una scansione contabile: il testo è stato ricostruito con l'OCR, ma lo Stato Patrimoniale letto non quadra di … (attivo …, passivo …), oltre lo scarto ammesso…*" (o, senza alcuno SP letto, "*…dal testo ricostruito con l'OCR non si è letto alcuno Stato Patrimoniale…*") — il file **non** viene dichiarato sbilanciato. Fino al 2026-12-22 il messaggio diceva che «l'OCR non ha ricostruito colonne, gerarchie e totali»: sulle scansioni di dicembre MinerU aveva letto bene e lo scarto nasceva nella lettura delle righe, quindi ora si dice che cosa è stato letto, senza dare la colpa all'OCR. **Eccezione** (2026-10-14): uno schema di legge le cui cifre ha letto la vision sulle immagini, non un testo OCR, si importa con l'avviso "*BILANCIO SBILANCIATO: le cifre sono lette dalle immagini della scansione…*" — è un errore di lettura correggibile in Rettifiche (ERREGI 30/09/2026: la stessa scansione una volta su tre usciva con 1.000 in meno sull'attivo) ; e qualunque scansione letta dall'OCR (MinerU o locale) con uno scarto entro il **5%** del totale (`_SCANSIONE_SBILANCIO_AMMESSO`, lo scarto peggiore fra aggregati e totali dichiarati) si importa con l'avviso "*…scansione letta dall'OCR, lo Stato Patrimoniale non quadra di…*" (decisione del proprietario, 2026-10-14: si blocca il previsionale, mai il salvataggio) | duro oltre il 5% (avviso se cifre da vision o scarto entro il 5%) |
 | 2 | i due totali **stampati** differiscono oltre €2 | "***BILANCIO SBILANCIATO: il bilancio sorgente non quadra prima dell'importazione**: Totale Attivo … != Totale Passivo … (scarto …). Il bilancio è stato importato così com'è: correggilo in Rettifiche prima di calcolare la proiezione.*" | avviso — rilevato **prima** di scegliere un estrattore (`_declared_totals_contradiction` in `pdf_importer.py`, chiamato prima ancora del ramo IV-CEE/route C), ma l'estrazione prosegue comunque e l'avviso resta in testa a `warnings` qualunque cosa dica poi `mapper.validate_balance` sul foglio ricostruito |
 | 3 | riepilogo aggregato **che contraddice se stesso** | "***BILANCIO SBILANCIATO: il documento sorgente è internamente incoerente**: le componenti del Conto Economico non ricostruiscono il risultato netto dichiarato (scarto …) e le componenti dell'Attivo non coincidono con il totale stampato (scarto …). Il bilancio è stato importato così com'è: correggilo in Rettifiche prima di calcolare la proiezione.*" | avviso — da `_classify_balance_failure`, dopo che `mapper.validate_balance` è già fallito |
 | 4 | riepilogo aggregato la cui stampa è coerente (`_is_aggregated_summary`: nessun sotto-item in numero romano, nessun "esigibili entro/oltre", nessun codice conto) | "***Formato non supportato**: il documento è un riepilogo aggregato per macro-voci, non uno schema di bilancio IV-CEE (art. 2424/2425) importabile…*" | duro |
@@ -354,7 +354,10 @@ tappo, ma resta dove serve una tolleranza relativa:
 decisione del proprietario (2026-09-26, limite del 2026-10-03): lo scarto si chiude, non solo si dichiara, su un campo
 esplicito — `sp06g_crediti_altri_breve` o `sp16g_altri_debiti_breve` sullo SP, `ce06_servizi` fra
 CE e SP — mai su un campo `TIER0`. Un tappo che porterebbe `ce06_servizi` sotto zero **non si
-applica**: l'esito diventa "oltre soglia" invece di un tappo negativo.
+applica**: l'esito diventa "oltre soglia" invece di un tappo negativo. **Dichiarato vuol dire anche
+detto all'utente** (dal 2026-12-22): un tappo rende il bilancio «da rivedere» (`plug` oltre il centesimo), e
+fino a quel giorno l'utente vedeva lo stato senza alcun avviso che lo spiegasse; ora l'avviso
+«PICCOLA DIFFERENZA CHIUSA» nomina il campo e l'importo (`verdetti._avvisi_tappo_snello`).
 
 **Oltre i 10 €, si salva con lo sbilancio dichiarato — decisione del proprietario (Task 17,
 2026-09-27): «se il bilancio non è quadrato deve essere comunque importato con avviso, l'utente
@@ -389,6 +392,24 @@ PRODUZIONE NON DETTAGLIATI» con i tre numeri (stampato, letto, differenza). Se 
 differenza, sta sotto il 50%, la lettura non si rifiuta: si importa con lo sbilancio dichiarato. L'avviso compare
 anche sotto la soglia, purché quei costi spieghino lo sbilancio (budget_1774); mai su un divario che non
 c'entra. Nessun tappo: la ripartizione dei costi la fa l'utente in Rettifiche.
+
+**L'eccezione del documento che si contraddice da solo** (decisione del proprietario 2026-12-22, n. 3). La ditta
+individuale che non stampa il patrimonio netto, un totale attivo stampato diverso dal totale passivo, un utile dello
+SP diverso da quello del CE: il documento non quadra da solo, e la lettura che lo riproduce è fedele. Lo sbilancio
+che il documento stampa non conta per il rifiuto (`verdetti._contraddizione_del_documento`): dai totali stampati
+(`_declared_control_totals`, sul testo, mai un importo del modello) si prova il passivo col risultato dentro (schema
+di legge) e senza (situazione contabile, col risultato stampato accanto al pareggio: utile, perdita, ricavi − costi);
+se una delle convenzioni quadra entro 2 € il documento non si contraddice. Altrimenti vale la convenzione più vicina
+allo sbilancio letto, purché lo riduca, e alla soglia del 50% va solo il **resto** che il documento non spiega: una
+lettura fallita sopra un documento sbilanciato resta un rifiuto. Si importa con l'avviso «BILANCIO SBILANCIATO: il
+documento non quadra da solo (bilancio squadrato di partenza)» che cita attivo, passivo e risultato stampati e la
+differenza, più il resto non spiegato quando c'è; anche sotto la soglia, salvo che lo dica già l'avviso dei totali
+stampati diversi o la contraddizione dell'importatore. Mai su una scansione, un testo OCR o un testo corrotto: lì i
+totali stampati non sono una prova. Un utile dello SP stampato diverso da quello del CE vale anche per i lettori
+deterministici di elenchi di conti (`deterministico.risultati_del_documento`): totale attività − totale passività e
+totale ricavi − totale costi, ciascuno stampato anche su una riga di risultato («Eccedenza (Utile)», «Utile
+d'esercizio»); se la lettura ha sp13 = risultato del CE e lo scarto Attivo/Passivo è al centesimo la differenza dei
+due, si adotta squadrata con `causa: documento_sbilanciato` e l'avviso dei due risultati.
 
 **Un totale attivo stampato negativo** (2026-11-23, budget_1810) è rifiutato come prima, ma col suo motivo:
 «il totale attivo stampato è negativo … la colonna letta non è uno stato patrimoniale»
@@ -589,6 +610,14 @@ attivo contro passivo: su `sp16g` (manca passivo) o `sp06g` (manca attivo). Ogni
 (`diagnostica["chiusure"]`) e la loro somma è `_plug_residual`. Il tappo dell'importatore fino a 10 € di §12 resta com'è e
 non è questo. **Oltre 1 €** nulla si muove: lo scarto si misura, le ancore che non tornano restano in
 `blocchi` e il cancello comune (`deterministico.esito`) decide l'adozione.
+
+**Il totale passivo stampato senza il risultato** (`percorso.passivo_col_risultato`, giro di dicembre 2026): una
+situazione contrapposta che stampa «Stato patrimoniale passivo totale» e sotto di lui il «Risultato d'esercizio» ha un
+passivo stampato che non contiene `sp13`, mentre il passivo composto sì. Quando i tre totali stampati lo dicono al
+centesimo — passivo + risultato = attivo, e passivo diverso dall'attivo — l'ancora del passivo vale passivo +
+risultato, ed è dichiarato in `diagnostica["passivo_stampato_senza_risultato"]`. È la stessa convenzione di stampa
+che il percorso del modello ripiega con `verifica._fold_utile_in_passivo`; senza, il blocco `passivo` valeva
+esattamente l'utile e il documento, letto al centesimo, non si adottava.
 
 **La massa non classificata si dichiara**, non si copre: `_unclassified_mass` è il valore assoluto delle foglie
 senza macro, sempre presente anche a zero (a valle una chiave assente vale zero). Il cancello respinge un

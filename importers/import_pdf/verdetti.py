@@ -65,14 +65,6 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
             'VALORE DELLA PRODUZIONE NON DETTAGLIATO: il documento stampa solo il totale di A) '
             '(' + ', '.join(non_dettagliato) + '), messo per intero nei ricavi delle vendite (ce01). '
             'Se comprende variazioni delle rimanenze, incrementi o altri ricavi, ripartirlo in Rettifiche.')
-    tagliate = diag.get('immobilizzazioni_negative_tagliate')
-    if tagliate:
-        # budget_1452: i fondi degli immateriali (1.086,25) superano il costo storico (1.000)
-        avvisi.append(
-            'FONDO OLTRE IL COSTO STORICO: il fondo ammortamento supera il valore lordo del '
-            'cespite (' + ', '.join(f'{campo} eccedenza {v}' for campo, v in tagliate)
-            + '). E\' un errore del documento: l\'immobilizzazione netta e\' stata portata a '
-            'zero e l\'eccedenza resta come sbilancio dichiarato - correggere in Rettifiche.')
     solo_totale = diag.get('immobilizzazioni_solo_totale')
     if solo_totale:
         # SUP-18 (#68), decisione del proprietario 2026-12-21: un dettaglio negativo -> solo il totale
@@ -99,6 +91,82 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
                 f'e\' stato spostato - controllare C.I e C.III in Rettifiche.')
     return avvisi
 
+# Le immobilizzazioni che un documento puo' stampare negative, con la causa abituale (decisioni del proprietario
+# 2026-12-22): in B.I/B.II il fondo ammortamento oltre il costo, in B.III un saldo avere.
+_IMMOBILIZZAZIONI_NEGATIVE = (
+    ('sp02_immob_immateriali', 'immobilizzazioni immateriali (B.I)', 'il fondo ammortamento supera il costo'),
+    ('sp03_immob_materiali', 'immobilizzazioni materiali (B.II)', 'il fondo ammortamento supera il costo'),
+    ('sp04_immob_finanziarie', 'immobilizzazioni finanziarie (B.III)',
+     'un deposito o un credito immobilizzato a saldo avere'),
+)
+
+
+def avvisi_immobilizzazioni_negative(bs: dict | None, prior_bs: dict | None = None) -> list[str]:
+    """Un'immobilizzazione negativa si importa com'e' stampata, mai azzerata (decisioni del proprietario
+    2026-12-22: B.III negativa e immobilizzazioni nette negative), e l'utente lo legge con l'importo. Si guarda il
+    foglio che si salva, quindi vale per ogni lettore: l'aggregato negativo, e un dettaglio negativo dentro un
+    aggregato che non lo e'."""
+    from importers.iv_cee_hierarchy import detail_fields
+
+    def _d(v):
+        try:
+            return Decimal(str(v))
+        except Exception:
+            return None
+
+    avvisi = []
+    for anno, foglio in (('esercizio', bs), ('esercizio precedente', prior_bs)):
+        if not foglio:
+            continue
+        voci = []
+        for campo, nome, causa in _IMMOBILIZZAZIONI_NEGATIVE:
+            totale = _d(foglio.get(campo))
+            if totale is not None and totale < 0:
+                voci.append(f'{nome} €{_euro_it(totale)} ({causa})')
+                continue
+            for dettaglio in detail_fields(campo):
+                v = _d(foglio.get(dettaglio))
+                if v is not None and v < 0:
+                    voci.append(f'{dettaglio} €{_euro_it(v)} dentro le {nome} ({causa})')
+        if voci:
+            avvisi.append(
+                f'IMMOBILIZZAZIONI NEGATIVE ({anno}): il documento stampa ' + '; '.join(voci)
+                + '. Importate come sono stampate, senza azzerarle: vanno corrette in Rettifiche prima del '
+                'previsionale, riclassificando la voce (un debito, o un fondo attribuito al cespite sbagliato). '
+                'Il previsionale non gestisce immobilizzazioni negative.')
+    return avvisi
+
+
+_NOMI_TAPPO = {'sp16g_altri_debiti_breve': 'altri debiti entro 12 mesi (sp16g)',
+               'sp06g_crediti_altri_breve': 'altri crediti entro 12 mesi (sp06g)',
+               'ce06_servizi': 'costi per servizi (ce06)'}
+
+
+def _avvisi_tappo_snello(report: dict) -> list[str]:
+    """Un tappo (scarto entro la soglia, chiuso su un campo di ripiego) si dice sempre all'utente: lo stato
+    «da rivedere» che ne segue non deve restare senza motivo."""
+    # Ogni tappo applicato porta campo e importo (``verifica.tappa``), anche sull'anno precedente quando
+    # l'anno corrente e' «ok»: si guarda il tappo, non l'esito dell'anno corrente.
+    _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
+    avvisi = []
+    for anno, t in ((report.get('tappo') or {}).items()):
+        if not isinstance(t, dict):
+            continue
+        parti = []
+        if t.get('campo') and t.get('importo'):
+            parti.append(f"{_euro_it(Decimal(str(t['importo'])))} € su {_NOMI_TAPPO.get(t['campo'], t['campo'])} "
+                         "per pareggiare attivo e passivo")
+        if isinstance(t.get('ce'), dict) and t['ce'].get('importo'):
+            parti.append(f"{_euro_it(Decimal(str(t['ce']['importo'])))} € su "
+                         f"{_NOMI_TAPPO.get(t['ce'].get('campo'), t['ce'].get('campo'))} "
+                         "per allineare l'utile del conto economico a quello dello stato patrimoniale")
+        if parti:
+            avvisi.append(
+                f"PICCOLA DIFFERENZA CHIUSA ({_anni.get(anno, anno)}): la lettura non quadrava di pochi euro "
+                "(arrotondamenti del documento o righe non lette) e la differenza e' stata messa: "
+                + '; '.join(parti) + ". Verificare in Rettifiche e spostarla sulla voce giusta.")
+    return avvisi
+
 # Decisione del proprietario (2026-11-19): uno sbilancio oltre meta' del totale attivo non e' un bilancio da
 # rettificare, e' una lettura non riuscita («non ha senso importare con sbilanci cosi' elevati»).
 _SBILANCIO_MASSIMO_QUOTA = Decimal("0.5")
@@ -107,7 +175,68 @@ _SBILANCIO_MASSIMO_QUOTA = Decimal("0.5")
 # (budget_1753, prima della correzione dei sotto-totali: 11,36 € contro milioni).
 _QUOTA_MINIMA_TOTALE_STAMPATO = Decimal("0.25")
 
-def _rifiuta_lettura_non_riuscita(file_path: str, qd, income_data=None) -> str | None:
+# Lo stesso scarto di `_declared_totals_contradiction`: sotto, i totali stampati coincidono (arrotondamenti all'euro).
+_TOLLERANZA_DOCUMENTO = Decimal("2")
+
+
+def _contraddizione_del_documento(file_path: str, attivo_letto, passivo_letto) -> dict | None:
+    """Lo sbilancio che il documento stampa da solo, letto dai suoi totali stampati (``_declared_control_totals``,
+    sul testo: mai un importo del modello), quando spiega lo sbilancio letto. Decisione del proprietario 2026-12-22
+    (n. 3): un documento che si contraddice da solo si importa com'e', con l'avviso che cita le cifre stampate,
+    anche oltre la meta' del totale attivo (la ditta individuale che non stampa il patrimonio netto).
+
+    Il passivo stampato puo' comprendere il risultato (schema di legge) o lasciarlo fuori, stampato accanto al
+    pareggio (situazione contabile): lo sbilancio del documento e' attivo - passivo, o attivo - passivo - risultato,
+    col risultato stampato (utile, perdita, ricavi - costi). Se una di queste convenzioni quadra (entro 2 euro) il
+    documento non si contraddice: None. Altrimenti vale la convenzione piu' vicina allo sbilancio letto, e solo se lo
+    riduce (stesso verso, meno di due volte tanto): uno sbilancio del documento che non spiega quello letto e' un altro
+    discorso, e la lettura resta quello che e'. ``residuo`` e' la parte dello sbilancio letto che il documento non
+    spiega: e' lei, non lo sbilancio intero, a dire se la lettura e' fallita."""
+    try:
+        from importers.pdf_extractor_llm import _declared_control_totals
+        t = _declared_control_totals(file_path)
+    except Exception:
+        return None
+    a, p = t.get("attivo"), t.get("passivo")
+    if a is None or p is None:
+        return None
+    a, p = Decimal(a), Decimal(p)
+    risultati: list = [None]                    # None: il passivo stampato comprende gia' il risultato
+    if t.get("utile") is not None:
+        risultati.append(Decimal(t["utile"]))
+    if t.get("perdita") is not None:
+        risultati.append(-Decimal(t["perdita"]))
+    if t.get("costi") is not None and t.get("ricavi") is not None:
+        risultati.append(Decimal(t["ricavi"]) - Decimal(t["costi"]))
+    candidati = [(r, a - p - (r or Decimal(0))) for r in dict.fromkeys(risultati)]
+    if any(abs(d) <= _TOLLERANZA_DOCUMENTO for _, d in candidati):
+        return None
+    letto = Decimal(attivo_letto or 0) - Decimal(passivo_letto or 0)
+    risultato, differenza = min(candidati, key=lambda c: abs(letto - c[1]))
+    residuo = letto - differenza
+    if abs(residuo) >= abs(letto):
+        return None
+    return {"attivo": a, "passivo": p, "risultato": risultato, "differenza": differenza, "residuo": residuo}
+
+
+def _avviso_documento_contraddittorio(c: dict) -> str:
+    """L'avviso coi numeri che il documento stampa (decisione del proprietario 2026-12-22, n. 3)."""
+    r = c["risultato"]
+    fuori = ("" if r is None else
+             f", con {'una perdita' if r < 0 else 'un utile'} d'esercizio di €{_euro_it(abs(r))} "
+             f"{'stampata' if r < 0 else 'stampato'} fuori dal passivo")
+    resto = ("" if abs(c["residuo"]) <= _TOLLERANZA_DOCUMENTO else
+             f" Restano €{_euro_it(abs(c['residuo']))} di sbilancio che il documento non spiega: verificarli.")
+    return (f"{_UNBALANCED_WARNING_PREFIX}: il documento non quadra da solo (bilancio squadrato di partenza): stampa un "
+            f"totale attivo di €{_euro_it(c['attivo'])} e un totale passivo di €{_euro_it(c['passivo'])}{fuori}, "
+            f"una differenza di €{_euro_it(abs(c['differenza']))} che lo stato patrimoniale letto riproduce (spesso e' "
+            f"il patrimonio netto che il documento non stampa, come in una ditta individuale).{resto} Il bilancio e' "
+            "stato importato cosi' com'e', anche quando lo sbilancio supera la meta' del totale attivo: correggilo in "
+            "Rettifiche oppure carica una versione quadrata del bilancio.")
+
+
+def _rifiuta_lettura_non_riuscita(file_path: str, qd, income_data=None, *, testo_affidabile: bool = True,
+                                   contraddizione_dichiarata: bool = False) -> str | None:
     """Uno sbilancio oltre la meta' del totale attivo stampato (o, senza un totale stampato credibile, del lato piu'
     grande letto) e' una lettura fallita: manca meta' del bilancio o piu', e Rettifiche non e' lo strumento per
     ricostruirlo (budget_1786: 105 milioni di sbilancio su un attivo di circa 9). Si rifiuta col motivo, invece di
@@ -118,7 +247,14 @@ def _rifiuta_lettura_non_riuscita(file_path: str, qd, income_data=None) -> str |
 
     Eccezione (proprietario, 2026-11-23): se il documento stampa un totale dei costi della produzione piu' alto
     delle voci lette e quella differenza riporta lo sbilancio sotto la soglia, non si rifiuta: restituisce l'avviso
-    da mostrare all'utente (None quando non c'e' nulla da dire)."""
+    da mostrare all'utente (None quando non c'e' nulla da dire).
+
+    Decisione del proprietario 2026-12-22 (n. 3): lo sbilancio che il documento stampa da solo
+    (``_contraddizione_del_documento``, dal testo; mai con ``testo_affidabile`` falso: scansione, OCR, testo
+    corrotto) non conta per il rifiuto. Si misura solo il resto, con la stessa soglia: un documento che si
+    contraddice si importa con l'avviso che cita le cifre stampate, una lettura fallita resta un rifiuto. L'avviso
+    si restituisce anche sotto la soglia, salvo che il chiamante l'abbia gia' dichiarato
+    (``contraddizione_dichiarata``: totali stampati diversi, o la contraddizione dell'importatore)."""
     att, pas = Decimal(qd.totale_attivo or 0), Decimal(qd.totale_passivo or 0)
     sbilancio = abs(att - pas)
     letto = max(abs(att), abs(pas))
@@ -139,13 +275,20 @@ def _rifiuta_lettura_non_riuscita(file_path: str, qd, income_data=None) -> str |
                   f"(B) di €{_euro_it(stampato)}, ma le voci lette sommano €{_euro_it(letto)}: "
                   f"€{_euro_it(differenza)} di costi non hanno una riga nel documento (o non sono stati letti) e "
                   "lo sbilancio ne deriva. Inserire quei costi nelle loro voci in Rettifiche.")
+    documento = _contraddizione_del_documento(file_path, att, pas) if testo_affidabile and sbilancio else None
+    avviso_documento = (_avviso_documento_contraddittorio(documento)
+                        if documento is not None and not contraddizione_dichiarata else None)
     if base <= 0 or sbilancio <= _SBILANCIO_MASSIMO_QUOTA * base:
-        return avviso
+        return avviso or avviso_documento
     if avviso is not None and abs(att - pas + nascosti[2]) <= _SBILANCIO_MASSIMO_QUOTA * base:
         # Decisione del proprietario (2026-11-23, «per ora importiamo con eccezione»): lo sbilancio e' spiegato
         # da costi che il documento mette nel totale di B senza stamparne le righe (budget_1790). Si importa con
         # lo sbilancio dichiarato e l'avviso coi numeri stampati, mai un tappo: la ripartizione e' dell'utente.
         return avviso
+    if documento is not None and abs(documento["residuo"]) <= _SBILANCIO_MASSIMO_QUOTA * base:
+        # Decisione del proprietario (2026-12-22, n. 3): lo sbilancio e' quello che il documento stampa da solo
+        # (il patrimonio netto che una ditta individuale non stampa); il resto sta sotto la soglia. Si importa com'e'.
+        return avviso_documento
     negativo = _totale_attivo_stampato_negativo(file_path)
     if negativo is not None:
         # budget_1810: una colonna senza saldi (conti azzerati, restano solo i fondi) stampa un totale attivo
@@ -460,12 +603,22 @@ def _classify_balance_failure(
                 "verificare le righe lette. "
                 f"{_UNBALANCED_WARNING_SUFFIX}",
             )
+        # Oltre la soglia: si dice che cosa e' stato letto, non si da' la colpa all'OCR. Il testo OCR
+        # (MinerU) spesso e' buono e lo scarto nasce nella lettura delle righe che lo segue (dicembre
+        # 2026: la stessa situazione contabile falliva uguale anche nel PDF di testo).
+        return BalanceFailureVerdict(
+            "Il documento è una scansione contabile: il testo è stato ricostruito con l'OCR, ma lo "
+            f"Stato Patrimoniale letto non quadra di {eur_it(_scarto)} (attivo "
+            f"{eur_it(_q.totale_attivo or _ta)}, passivo {eur_it(_q.totale_passivo or _tp)}), oltre "
+            "lo scarto ammesso per una scansione. Il file sorgente non viene dichiarato sbilanciato: "
+            "serve un PDF con testo selezionabile.",
+            None,
+        )
     if is_scanned or ocr_source:
         return BalanceFailureVerdict(
-            "Il documento è una scansione contabile, ma l'OCR non ha "
-            "ricostruito in modo affidabile colonne, gerarchie e totali. "
-            "Il file sorgente non viene dichiarato sbilanciato: serve una "
-            "lettura OCR strutturata oppure un PDF con testo selezionabile.",
+            "Il documento è una scansione contabile, ma dal testo ricostruito con l'OCR non si è "
+            "letto alcuno Stato Patrimoniale. Il file sorgente non viene dichiarato sbilanciato: "
+            "serve un PDF con testo selezionabile.",
             None,
         )
 

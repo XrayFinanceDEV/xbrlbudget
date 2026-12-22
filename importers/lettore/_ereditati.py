@@ -43,10 +43,18 @@ _RE_ARABO = re.compile(r"^(\d{1,2})\s*-?\s*(bis|ter|quater|quinquies)?\s*(?:[\)\
 # da importers/schema_legge_generico.py:_RE_LETTERA, main e3455d6
 _RE_LETTERA = re.compile(r"^([a-z])\s*-?\s*((?i:bis|ter))?(\d)?\s*\)\s*(.*)$")
 
-# da importers/schema_legge_generico.py:_RE_TOTALE_CON_CODICE, main e3455d6
+# da importers/schema_legge_generico.py:_RE_TOTALE_CON_CODICE, ramo fix/giro1d-lotto4 (2026-12-22)
 _RE_TOTALE_CON_CODICE = re.compile(
     r"^(?:[A-Z]|[IVX]+|\d{1,2}(?:-?(?:bis|ter|quater))?|[a-z]\d?(?:-?bis)?"
-    r"|[A-E\d][A-E\d+\-±/b ]*[+\-±][A-E\d+\-±/b ]*)\)?\s+(totale\b.*)$", re.I)
+    r"|[A-E\d][A-E\d+\-±/b ]*[+\-±][A-E\d+\-±/b ]*)(?:\)|\s*[\-–])?\s+(totale\b.*)$", re.I)
+
+# da importers/schema_legge_generico.py:_RE_CODICE_PUNTATO, ramo fix/giro1d-lotto4 (2026-12-22)
+_RE_CODICE_PUNTATO = re.compile(r"^([A-E])\.((?:[^\s.]+\.)*[^\s.]+)\s+(\S.*)$")
+
+# da importers/schema_legge_generico.py:_COMPONENTI_CODICE, ramo fix/giro1d-lotto4 (2026-12-22)
+_COMPONENTI_CODICE = (("R", re.compile(r"^(?:VIII|VII|VI|IV|IX|III|II|V|X|I)$")),
+                      ("N", re.compile(r"^\d{1,2}(?:-(?:bis|ter|quater))?$")),
+                      ("l", re.compile(r"^[a-z](?:-(?:bis|ter))?$")))
 
 # da importers/schema_legge_generico.py:_RE_FORMULA_PRIMA_IMPOSTE, main e3455d6
 _RE_FORMULA_PRIMA_IMPOSTE = re.compile(r"^a-b[+\-±]+c[+\-±]+d(?:[+\-±]+e)?\)?$")
@@ -57,9 +65,9 @@ _SCADENZA = re.compile(r"^(?:crediti\s+|debiti\s+|importi\s+)?(?:esigibil[ie]\s+
 # da importers/schema_legge_generico.py:_SCADENZA_IN_CODA, main e3455d6
 _SCADENZA_IN_CODA = re.compile(r"\besigibil[ie]\s+(entro|oltre)\b", re.I)
 
-# da importers/schema_legge_generico.py:_CALCOLATI, main e3455d6
+# da importers/schema_legge_generico.py:_CALCOLATI, ramo fix/giro2-lottoB (2026-12-22)
 _CALCOLATI = (
-    (re.compile(r"^(?:totale\s+)?diff(?:erenza|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
+    (re.compile(r"^(?:totale\s+)?diff(?:erenza|er\.|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
      "Differenza tra valore e costi della produzione"),
     (re.compile(r"^(?:totale\s+)?ris(?:ultato|\.)?\s+prima\s+delle\s+imposte"),
      "Risultato prima delle imposte"),
@@ -76,12 +84,20 @@ def _norm(testo: str) -> str:
     testo = "".join(c for c in unicodedata.normalize("NFKD", testo) if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", testo).strip().casefold()
 
-# da importers/schema_legge_generico.py:_ricompatta_spaziato, main e3455d6
+# da importers/schema_legge_generico.py:_ricompatta_spaziato, ramo fix/giro2-lottoB (2026-12-22)
 def _ricompatta_spaziato(testo: str) -> str:
-    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"."""
+    """ "S T A T O P A T R I M O N I A L E" -> "STATOPATRIMONIALE"; dentro una didascalia, la sola
+    parola spaziata: "T O T A L E D) DEBITI" -> "TOTALE D) DEBITI" (almeno quattro lettere sole,
+    l'ultima seguita da uno spazio: la "D" di "D)" resta all'enumeratore). Una parola spaziata che
+    comincia con "TOTALE" e prosegue attaccata ("TOTALEPASSIVO") riprende lo spazio dopo "TOTALE"."""
     if re.fullmatch(r"(?:\S ){3,}\S", testo):
-        return testo.replace(" ", "")
-    return testo
+        compatto = testo.replace(" ", "")
+    else:
+        compatto = re.sub(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?=\s|$)",
+                          lambda m: m.group(0).replace(" ", ""), testo)
+    if compatto == testo:
+        return testo
+    return re.sub(r"^(TOTALE|Totale|totale)(?=[^\W\d_]{3})", r"\1 ", compatto)
 
 # da importers/schema_legge_generico.py:_scadenza, main e3455d6
 def _scadenza(testo: str) -> Optional[str]:
@@ -100,7 +116,22 @@ def _scadenza_in_coda(testo: str) -> Optional[str]:
         return None
     return _scadenza(m.group(1) + " " + testo[m.end():])
 
-# da importers/schema_legge_generico.py:_forma, main e3455d6
+# da importers/schema_legge_generico.py:_codice_puntato, ramo fix/giro1d-lotto4 (2026-12-22)
+def _codice_puntato(didascalia: str) -> Optional[tuple[list[tuple[str, str]], str]]:
+    """([(tipo, chiave)] dalla sezione alla voce, testo) di "B.I.3 Diritti di brevetto", o None.
+    I livelli devono scendere (sezione, romano, arabo, lettera): altrimenti non e' un codice."""
+    m = _RE_CODICE_PUNTATO.match(didascalia.strip())
+    if not m:
+        return None
+    voci = [("L", m.group(1))]
+    for chiave in m.group(2).split("."):
+        tipo = next((t for t, rx in _COMPONENTI_CODICE if rx.match(chiave)), None)
+        if tipo is None or _RESO_LIVELLO[tipo] <= _RESO_LIVELLO[voci[-1][0]]:
+            return None
+        voci.append((tipo, chiave))
+    return voci, m.group(3)
+
+# da importers/schema_legge_generico.py:_forma, ramo fix/giro2-lottoB (2026-12-22)
 def _forma(didascalia: str) -> Optional[str]:
     """La didascalia nella forma che il cuore del lettore di legge capisce; None = da saltare."""
     t = _ricompatta_spaziato(didascalia.strip())
@@ -113,6 +144,14 @@ def _forma(didascalia: str) -> Optional[str]:
         return None
     if n.startswith("di cui"):
         return None             # memo dentro la voce sopra, gia' compreso nel suo importo
+    if _codice_puntato(t):
+        return t                # "B.I.3 Diritti ...": lo scioglie ``_codici_puntati``, che sa le voci aperte
+    m = re.match(r"^(?i:totale)\s+(?:[A-E](?:\.[^\s.]+)+|[A-E]\))\s+(?=\S)", t)
+    if m:
+        # "Totale B.I Immobilizzazioni immateriali", "TOTALE C) PROVENTI E ONERI FINANZIARI": il
+        # codice della voce dopo "Totale" non e' il nome; il totale si riconosce dall'importo
+        t = "Totale " + t[m.end():]
+        n = _norm(t)
     m = re.match(r"^(.{3,30}?)\s*totale\b", n)
     if m and _RE_FORMULA_PRIMA_IMPOSTE.match(m.group(1).replace(" ", "")):
         return "Risultato prima delle imposte"
@@ -130,7 +169,7 @@ def _forma(didascalia: str) -> Optional[str]:
         if m and len(n) < 50:
             return "Totale attivo" if m.group(1).startswith("attiv") else "Totale passivo"
         return "Totale" + t[6:]
-    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultato)\b", n) and "esercizio" in n
+    if (re.match(r"^(?:2[123]\s*[\)\.]\s*)?(?:utile|perdita|risultat[oi])\b", n) and "esercizio" in n
             and not re.match(r"^(?:utile|perdita)[^,]*(?:portat|ripianat)", n)):
         return "Utile (perdita) dell'esercizio"
     if _RESO_RE_GRUPPO.match(t):
@@ -165,11 +204,11 @@ def _forma(didascalia: str) -> Optional[str]:
         return _scadenza(t)
     return t
 
-# da importers/schema_legge_generico.py:_strutturale, main e3455d6
+# da importers/schema_legge_generico.py:_strutturale, ramo fix/giro1d-lotto4 (2026-12-22)
 def _strutturale(didascalia: str) -> bool:
     return bool(_reso_enumeratore(didascalia) or _reso_e_totale(didascalia)
                 or _reso_scadenza(didascalia) or _reso_calcolato(didascalia)
-                or didascalia in _RADICI)
+                or didascalia in _RADICI or _codice_puntato(didascalia))
 
 # da importers/schema_legge_generico.py:_forma_strutturale, main e3455d6
 def forma_strutturale(didascalia: str) -> bool:
@@ -246,6 +285,9 @@ _RESO_RE_GRUPPO = re.compile(
 
 # da importers/xbrl_reso_parser.py:_RE_CHIAVE, main e3455d6
 _RESO_RE_CHIAVE = re.compile(rf"({_RESO_ENUM_ARABO}|{_RESO_ENUM_LETTERA})\)")
+
+# da importers/xbrl_reso_parser.py:_LIVELLO, main e3455d6
+_RESO_LIVELLO = {"L": 1, "R": 2, "N": 3, "l": 4}
 
 # da importers/xbrl_reso_parser.py:_norm, main e3455d6
 def _reso_norm(testo: str) -> str:
@@ -438,17 +480,31 @@ def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
 
 
+# da importers/import_snello/conti.py:_dettaglio_negativo_tenuto (decisioni del proprietario 2026-12-22)
+def _dettaglio_negativo_tenuto(importi: dict, aggregato: str) -> bool:
+    """Il dettaglio negativo resta com'e' stampato in B.III, e in B.I/B.II quando l'immobilizzazione e' negativa
+    nel suo insieme (vedi la docstring in conti.py)."""
+    from importers.import_snello.percorsi import NOMI
+    from importers.iv_cee_hierarchy import detail_fields
+
+    if aggregato == "sp04":
+        return True
+    codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
+    return importi.get(aggregato, Decimal(0)) + sum((importi.get(c, Decimal(0)) for c in codici), Decimal(0)) < 0
+
+
 def netta_fondi_negativi(importi: dict) -> dict:
-    """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
-    totale - la somma di tutti i suoi dettagli - e i dettagli spariscono (decisione del proprietario
-    2026-12-21, SUP-18/#68: vedi la docstring in conti.py)."""
+    """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni immateriali o
+    materiali resta negativo dopo la sottrazione del fondo dentro un aggregato positivo, l'aggregato si tiene
+    SOLO come totale - la somma di tutti i suoi dettagli - e i dettagli spariscono (decisione del proprietario
+    2026-12-21, SUP-18/#68). B.III e un'immobilizzazione negativa nel suo insieme restano come sono stampate
+    (2026-12-22): vedi la docstring in conti.py."""
     from importers.import_snello.percorsi import NOMI
     from importers.iv_cee_hierarchy import detail_fields
 
     importi = dict(importi)
     for aggregato in IMMOBILIZZAZIONI:
-        if not _dettagli_negativi(importi, aggregato):
+        if not _dettagli_negativi(importi, aggregato) or _dettaglio_negativo_tenuto(importi, aggregato):
             continue
         totale = importi.get(aggregato, Decimal(0))
         for c in (d.split("_")[0] for d in detail_fields(NOMI[aggregato])):
@@ -465,30 +521,28 @@ def immobilizzazioni_solo_totale(importi: dict) -> list:
     out = []
     for aggregato in IMMOBILIZZAZIONI:
         negativi = _dettagli_negativi(importi, aggregato)
-        if negativi:
+        if negativi and not _dettaglio_negativo_tenuto(importi, aggregato):
             out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
     return out
 
 
-# da importers/import_snello/conti.py:_clamp_immobilizzazioni_negative, main c57e232
-def clamp_immobilizzazioni_negative(bs: dict) -> list:
-    """Un fondo non puo' mai superare il proprio cespite lordo: un'immobilizzazione netta ancora negativa a
-    livello di AGGREGATO (dopo ``netta_fondi_negativi``) si azzera - mai spostata su un altro campo, ne' lasciata
-    negativa - e l'eccedenza tagliata si dichiara (resta sbilancio dichiarato)."""
+# da importers/import_snello/conti.py:_immobilizzazioni_negative (decisioni del proprietario 2026-12-22)
+def immobilizzazioni_negative(bs: dict) -> list:
+    """[[campo, importo]] per ogni immobilizzazione negativa nel suo insieme: resta com'e' stampata e si dichiara,
+    mai azzerata (prima ``clamp_immobilizzazioni_negative``)."""
     from importers.import_snello.percorsi import NOMI
 
-    tagliate = []
+    out = []
     for breve in IMMOBILIZZAZIONI:
         pieno = NOMI.get(breve)
         if pieno and bs.get(pieno, Decimal(0)) < 0:
-            tagliate.append([pieno, str((-bs[pieno]).quantize(Decimal("0.01")))])
-            bs[pieno] = Decimal(0)
-    return tagliate
+            out.append([pieno, str(bs[pieno].quantize(Decimal("0.01")))])
+    return out
 
 
 # da importers/situazione_contabile_parser.py:_FONDO_AMM_HEAD_RE, main c57e232
 FONDO_AMM_HEAD_RE = re.compile(
-    r"^\s*(?:F\s*[./]\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
+    r"^\s*(?:F\s*[.,/]+\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
     r"AMM(?:ORT\w*|\.?\s*TO|\.?\s*NTO)?\s*[./]?\s*"
 )
 
@@ -522,7 +576,8 @@ def dettaglio_sp02(desc_upper: str) -> Optional[str]:
         return 'sp02f_immob_in_corso'
     # migliorie su beni di terzi ("MAN. E RIPARAZ. SU BENI DI TERZI"): B.I.7
     if _kw_any(desc_upper, ['PLURIENN', 'IMMATERIAL', 'BENI DI TERZ', 'BENI TERZI', 'MANUT',
-                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']):
+                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']) \
+            or re.search(r'\bIMMAT\b', desc_upper):     # «F/AMM IMMOBILIZZAZIONI IMMAT.» abbreviato
         return 'sp02g_altre_immob_imm'
     return None
 
@@ -552,3 +607,17 @@ def dettaglio_sp03(desc_upper: str) -> Optional[str]:
             or re.search(r'\bIMP\b', desc_upper)):
         return 'sp03b_impianti_macchinari'
     return None
+
+
+# da importers/situazione_contabile/regole.py:_VARIAZIONE_FONDO_AMM_RE (decisione del proprietario 2026-12-22)
+VARIAZIONE_FONDO_AMM_RE = re.compile(
+    r'\bVAR(?:IAZ\w*)?\.?\s*(?:DEL\s+|DEI\s+)?F(?:ONDO|ONDI|\.?\s?DO|\.?\s?DI)\b\.?\s*(?:DI\s+)?AMM')
+
+
+# da importers/situazione_contabile/regole.py:_variazione_fondo_senza_famiglia (decisione del proprietario 2026-12-22)
+def variazione_fondo_senza_famiglia(desc_upper: str) -> bool:
+    """Una variazione del fondo ammortamento che non dice di quale cespite (ne' una famiglia di dettaglio, ne'
+    materiali/immateriali)."""
+    d = desc_upper.upper()
+    return (bool(VARIAZIONE_FONDO_AMM_RE.search(d)) and dettaglio_sp02(d) is None
+            and dettaglio_sp03(d) is None and not re.search(r'\bMATER', d))

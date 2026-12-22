@@ -510,6 +510,30 @@ def test_tentativo_situazione_contabile_adotta_se_la_massa_e_entro_soglia(tmp_pa
     assert esito["bs"]["_unclassified_mass"] == D("50.00")
 
 
+def test_il_rifiuto_dei_lettori_di_ripiego_arriva_nel_report(tmp_path, monkeypatch):
+    """Dicembre 2026: lo schema di legge generico aveva riconosciuto il documento e lo aveva rifiutato su una
+    didascalia, ma il report diceva solo «non_applicabile»: il motivo restava in ``altri_lettori``, che il
+    percorso del modello non copiava."""
+    pdf = str(tmp_path / "altri-lettori.pdf")
+    _pdf_situazione_contabile(pdf)
+    rifiuto = {"controllo": "didascalia_non_collocabile", "didascalia": "X - Totale di esempio",
+               "percorso": "SPP"}
+    finto = {"adottato": False, "parser": None, "esito": "non_applicabile",
+             "altri_lettori": [{"parser": "schema_legge_generico", "esito": "oltre_soglia", "rifiuto": rifiuto}]}
+    monkeypatch.setattr("importers.import_snello.deterministico.tentativo", lambda *a, **kw: finto)
+
+    def _leggi_conti(righe, foglie):
+        return {"chiamate": 0, "saltate_prima": 0, "senza_percorso": 0}
+
+    with pytest.raises(import_snello.SnelloNonRiuscito) as exc_info:
+        import_snello.importa(pdf, analizza=_analizza_qualsiasi(_StrutturaStub(modo="conti")),
+                              leggi_conti=_leggi_conti)
+    deterministico = exc_info.value.report["deterministico"]
+    assert deterministico["esito"] == "non_applicabile"
+    assert deterministico["altri_lettori"] == [
+        {"parser": "schema_legge_generico", "esito": "oltre_soglia", "rifiuto": rifiuto}]
+
+
 def test_importa_surfaces_la_massa_non_classificata_del_deterministico(tmp_path, monkeypatch):
     pdf = str(tmp_path / "qualsiasi.pdf")
     doc = fitz.open()

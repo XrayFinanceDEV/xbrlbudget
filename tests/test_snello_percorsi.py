@@ -66,3 +66,22 @@ def test_completa_aggregati_e_nomi():
     assert ce["ce08_costi_personale"] == D("7.00")
     assert ce["ce06_servizi"] == D("9.00")
     assert all(k.startswith("sp") for k in bs) and all(k.startswith("ce") for k in ce)
+
+
+def test_completa_ce17_dai_dettagli_rivalutazioni_meno_svalutazioni():
+    """D) rettifiche: un dettaglio scritto porta l'aggregato (rivalutazioni meno svalutazioni), altrimenti la
+    verifica della gerarchia segna il foglio da rivedere; un aggregato gia' scritto non si tocca."""
+    from importers.iv_cee_hierarchy import _aggregate_detail_differences
+
+    _, ce = P.completa({"ce01": D("1000"), "ce17a": D("300")})
+    assert ce["ce17_rettifiche_attivita_fin"] == D("300.00")
+    assert "ce17_rettifiche_attivita_fin" not in _aggregate_detail_differences({}, ce, D("0.01"))
+
+    _, ce = P.completa({"ce17a": D("300"), "ce17b": D("500")})
+    assert ce["ce17_rettifiche_attivita_fin"] == D("-200.00")
+
+    _, ce = P.completa({"ce17": D("-50"), "ce17b": D("50")})
+    assert ce["ce17_rettifiche_attivita_fin"] == D("-50.00")
+
+    _, ce = P.completa({"ce01": D("1000")})
+    assert "ce17_rettifiche_attivita_fin" not in ce

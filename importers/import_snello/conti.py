@@ -14,7 +14,7 @@ from importers.import_snello.risultato import (control_caption, has_account_code
                                                sign_by_caption)
 from importers.import_snello.verifica import misura, soglia
 from importers.iv_cee_hierarchy import detail_fields
-from importers.lettore.tavola import campo_di_legge
+from importers.lettore.tavola import campo_di_legge, campo_imposte_anticipate_oltre
 from importers.rimanenze_ce import e_conto_rimanenze, natura_rimanenze
 
 _C = Decimal("0.01")
@@ -49,24 +49,38 @@ def _e_discendente_vero(p: str, q: str) -> bool:
 
 def _lato_passivo(foglie) -> str | None:
     """La colonna fisica (L/R) del passivo in un prospetto a sezioni contrapposte: quella dove
-    il modello ha messo la maggioranza delle voci di passivo. None se non si vede."""
+    il modello ha messo la maggioranza delle voci di passivo. None se non si vede.
+
+    I risultati (VIII portati a nuovo, IX dell'esercizio) non votano: e' proprio il loro segno
+    che questa colonna deve decidere, e una perdita sta per natura nell'altra colonna (budget_623:
+    perdita pregressa e corrente in Dare contro il solo capitale in Avere, 2 voti a 1)."""
     voti = Counter(f.lato for f in foglie
-                   if f.percorso and f.percorso.startswith("SPP.") and f.lato in ("L", "R"))
+                   if f.percorso and f.percorso.startswith("SPP.") and f.lato in ("L", "R")
+                   and not f.percorso.startswith(("SPP.A.VIII", "SPP.A.IX")))
     if not voti or (len(voti) == 2 and voti["L"] == voti["R"]):
         return None
     return voti.most_common(1)[0][0]
 
 
 def _segno_pregresso(f, due_lati: bool, lato_passivo: str | None, didascalia: bool = True) -> Decimal:
-    """Il segno di un risultato pregresso. La didascalia lo dice quando nomina UTILE o PERDITA
-    (sign_by_caption). Quando e' neutra ("RISULT. D'ESERCIZIO PROVV. ANNO PRECEDENTE",
-    budget_1439) a sezioni contrapposte decide la colonna, come per ogni voce: nella colonna
-    del passivo e' un utile, nell'altra una perdita. A colonna unica, o senza una colonna del
-    passivo riconoscibile, resta la regola di prima (``didascalia=False``: il valore letto)."""
-    testo = (f.testo or "").upper()
-    neutra = not any(k in testo for k in ("UTIL", "PERDIT", "AVANZ"))
-    if neutra and due_lati and lato_passivo and f.lato in ("L", "R"):
-        return abs(f.valore) if f.lato == lato_passivo else -abs(f.valore)
+    """Il segno di un risultato pregresso: la colonna e' la verita' sul lato, la didascalia
+    decide la voce (CLAUDE.md, «Invarianti e trappole»).
+
+    A sezioni contrapposte, con una colonna del passivo riconoscibile, decide la colonna, come
+    per ogni voce: nella colonna del passivo vale l'importo stampato (un utile, o una perdita
+    stampata col meno), nell'altra e' una perdita (budget_1439, «RISULT. D'ESERCIZIO PROVV.
+    ANNO PRECEDENTE» stampato a pareggio fra le attivita'). Giro di dicembre 2026 (slug
+    ``segno-pregresso``): prima la colonna decideva solo per una didascalia neutra, e una
+    didascalia che nominava l'utile vinceva sulla colonna - «DIFFERENZA DA ESERCIZIO
+    PRECEDENTE», stampata a pareggio fra le attivita' con accanto la parola UTILE del lato
+    opposto, entrava come utile e il passivo si spostava di 2x l'importo.
+
+    A colonna unica, o senza una colonna del passivo riconoscibile, la didascalia lo dice
+    quando nomina UTILE o PERDITA (``sign_by_caption``); una didascalia che li nomina entrambi,
+    «Utili (perdite) portati a nuovo», non dice il segno e vale l'importo stampato (slug
+    ``segno-utili-perdite-portati``). ``didascalia=False``: il valore letto."""
+    if due_lati and lato_passivo and f.lato in ("L", "R"):
+        return f.valore if f.lato == lato_passivo else -abs(f.valore)
     return sign_by_caption(f.testo, f.valore) if didascalia else f.valore
 
 
@@ -90,6 +104,9 @@ def _corsia(f, due_lati: bool):
 # segno libero - una perdita stampata (1.059) e' una perdita, non un utile: con ``abs`` il risultato
 # si spostava di 2x il suo importo. ce13/ce14 (proventi da partecipazioni, altri proventi
 # finanziari) restano a segno fisso: un provento non e' mai negativo.
+# Giro di dicembre 2026 (slug ``ce10-segno-perso``): in modo "conti" a COLONNA UNICA non c'e' una
+# colonna fisica che governi il segno, e questi campi tornano a segno libero anche li'
+# (``_segno_ce_colonna_unica``); a sezioni contrapposte decide sempre la colonna.
 _CE_SEGNO_LIBERO = {"ce02", "ce03", "ce10", "ce16"}
 
 # Solo modo "legge" (da_coppie): RIMBORSO/RIMBORSI e RETTIFICA/RETTIFICHE sono state tolte dal
@@ -145,6 +162,19 @@ def _segno_ce_legge(codice: str, valore: Decimal, testo: str, convenzione: int,
     return abs(valore)
 
 
+def _campo_di_conto(percorso: str, testo: str = "") -> str | None:
+    """Il campo del percorso di legge (``campo_di_legge``), con la regola D14 del proprietario (2026-10-28, estesa a
+    ogni lettore il 2026-12-22): le imposte anticipate senza scadenza stampata vanno oltre 12 mesi (``sp07f``), come
+    nel lettore (``classifica.imposte_anticipate_oltre``). Restano a breve solo con un «entro» stampato, nel percorso
+    («SPA.C.II.5-ter.E») o nel conto. Il percorso «5-ter» da solo non dice la scadenza."""
+    codice = campo_imposte_anticipate_oltre(percorso)
+    if codice == "sp07f" and campo_di_legge(percorso) == "sp06f":
+        from importers.lettore.classifica import scadenza_stampata   # import tardivo: niente cicli
+        if scadenza_stampata(testo or "") == "E":
+            return "sp06f"
+    return codice
+
+
 def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     """I codici brevi dei dettagli di un'immobilizzazione (sp02/sp03/sp04) negativi dopo il fondo."""
     pieno = NOMI.get(aggregato)
@@ -154,20 +184,37 @@ def _dettagli_negativi(importi: dict, aggregato: str) -> list[str]:
     return [c for c in codici if importi.get(c) is not None and importi[c] < 0]
 
 
+def _totale_immobilizzazione(importi: dict, aggregato: str) -> Decimal:
+    """Valore diretto dell'aggregato piu' i suoi dettagli: l'immobilizzazione come la sommera' ``completa``."""
+    codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
+    return importi.get(aggregato, Decimal(0)) + sum((importi.get(c, Decimal(0)) for c in codici), Decimal(0))
+
+
+def _dettaglio_negativo_tenuto(importi: dict, aggregato: str) -> bool:
+    """Un dettaglio negativo resta com'e' stampato (decisioni del proprietario 2026-12-22): in B.III sempre - un
+    deposito o un credito immobilizzato a saldo avere non e' un fondo oltre il costo - e in B.I/B.II quando
+    l'immobilizzazione e' negativa nel suo insieme (il fondo supera il costo e il documento stampa il netto
+    negativo). Solo un dettaglio negativo dentro un aggregato positivo di B.I/B.II lascia il solo totale."""
+    return aggregato == "sp04" or _totale_immobilizzazione(importi, aggregato) < 0
+
+
 def _netta_fondi_negativi(importi: dict) -> dict:
     """Un fondo puo' essere piu' fine del lordo stampato: se un dettaglio di immobilizzazioni
-    (sp02/sp03/sp04) resta negativo dopo la sottrazione del fondo, l'aggregato si tiene SOLO come
-    totale - la somma di tutti i suoi dettagli, negativo compreso - e i dettagli spariscono.
+    immateriali o materiali (sp02/sp03) resta negativo dopo la sottrazione del fondo dentro un aggregato
+    positivo, l'aggregato si tiene SOLO come totale - la somma di tutti i suoi dettagli, negativo
+    compreso - e i dettagli spariscono.
 
     Decisione del proprietario (2026-12-21, SUP-18/#68): prima spariva il solo dettaglio negativo e il suo
     importo passava sul valore diretto dell'aggregato. Il totale restava giusto, ma i dettagli rimasti
     sommavano piu' dell'aggregato: gerarchia incoerente, anno da rivedere e previsionale bloccato. Un
     dettaglio negativo non e' una voce IV-CEE valida, e ripartirlo sugli altri inventerebbe una
     ripartizione che nessuno ha letto: si rinuncia al dettaglio di quell'aggregato e lo si dichiara
-    (``_immobilizzazioni_solo_totale``)."""
+    (``_immobilizzazioni_solo_totale``). Non si applica dove il negativo resta com'e' stampato
+    (``_dettaglio_negativo_tenuto``, decisioni del 2026-12-22): B.III, e un'immobilizzazione negativa
+    nel suo insieme."""
     importi = dict(importi)
     for aggregato in _IMMOBILIZZAZIONI:
-        if not _dettagli_negativi(importi, aggregato):
+        if not _dettagli_negativi(importi, aggregato) or _dettaglio_negativo_tenuto(importi, aggregato):
             continue
         codici = [d.split("_")[0] for d in detail_fields(NOMI[aggregato])]
         totale = importi.get(aggregato, Decimal(0))
@@ -184,27 +231,58 @@ def _immobilizzazioni_solo_totale(importi: dict) -> list:
     out = []
     for aggregato in _IMMOBILIZZAZIONI:
         negativi = _dettagli_negativi(importi, aggregato)
-        if negativi:
+        if negativi and not _dettaglio_negativo_tenuto(importi, aggregato):
             out.append([NOMI[aggregato], [NOMI.get(c, c) for c in negativi]])
     return out
 
 
-def _clamp_immobilizzazioni_negative(bs: dict) -> list:
-    """Un fondo non puo' mai superare il proprio cespite lordo: un'immobilizzazione netta
-    ancora negativa a livello di AGGREGATO (dopo ``_netta_fondi_negativi``, che copre solo il
-    dettaglio) e' sempre una misclassificazione, mai un valore IV-CEE valido. Si azzera - mai
-    spostata su un altro campo, ne' lasciata negativa - e l'eccedenza tagliata si dichiara:
-    stessa regola del vecchio importatore
-    (situazione_contabile_parser.build_sp_from_vision, ~L5177-5185: "un fondo non puo' mai
-    superare il proprio cespite lordo ... l'eccedenza tagliata e' massa che non si e' saputa
-    collocare, quindi va nello stesso canale del resto")."""
-    tagliate = []
+def _immobilizzazioni_negative(bs: dict) -> list:
+    """[[campo, importo]] per ogni immobilizzazione (sp02/sp03/sp04) negativa nel suo insieme: resta com'e'
+    stampata, dettagli compresi, e si dichiara - sempre, anche vuota.
+
+    Decisioni del proprietario (2026-12-22): le immobilizzazioni finanziarie stampate negative (depositi o
+    crediti a saldo avere) e le immobilizzazioni nette negative (il fondo supera il costo e il documento stampa
+    il netto negativo) si importano come sono, con l'avviso «IMMOBILIZZAZIONI NEGATIVE»
+    (``verdetti.avvisi_immobilizzazioni_negative``) che cita l'importo. Prima l'aggregato si azzerava e
+    l'eccedenza restava come sbilancio dichiarato: il foglio non quadrava per un importo che il documento
+    stampa, e un B.III negativo di qualche centinaio di migliaia di euro faceva rifiutare la lettura."""
+    out = []
     for breve in _IMMOBILIZZAZIONI:
         pieno = NOMI.get(breve)
         if pieno and bs.get(pieno, Decimal(0)) < 0:
-            tagliate.append([pieno, str((-bs[pieno]).quantize(_C))])
-            bs[pieno] = Decimal(0)
-    return tagliate
+            out.append([pieno, str(bs[pieno].quantize(_C))])
+    return out
+
+
+def _e_variazione_fondo(testo: str | None) -> bool:
+    from importers.situazione_contabile.regole import _variazione_fondo_senza_famiglia   # import tardivo
+    return _variazione_fondo_senza_famiglia(testo or "")
+
+
+def _variazioni_fondo_alla_categoria_maggiore(elementi: list) -> list:
+    """Una variazione del fondo ammortamento che non nomina il cespite («VARIAZ.FONDO AMM.TO AL 31/10») va sulla
+    categoria di immobilizzazioni con l'importo lordo piu' grande della stessa lettura (decisione del proprietario
+    2026-12-22; regola condivisa, ``situazione_contabile.regole._variazione_fondo_senza_famiglia``). Il modello ne
+    sceglie una qualunque, di solito le materiali. Riscrive in posto il campo degli elementi dell'attivo
+    (``(foglia, campo, tradotta)``) e ritorna [[id, campo]] - sempre, anche vuota."""
+    lordo: dict[str, Decimal] = defaultdict(Decimal)
+    variazioni = []
+    for i, (f, codice, _t) in enumerate(elementi):
+        if codice[:4] not in ("sp02", "sp03") or not f.percorso:
+            continue
+        if not e_fondo(f.percorso):
+            lordo[codice] += abs(f.valore)
+        elif _e_variazione_fondo(f.testo):
+            variazioni.append(i)
+    if not variazioni or not lordo:
+        return []
+    campo = max(sorted(lordo), key=lambda k: lordo[k])
+    out = []
+    for i in variazioni:
+        f, _codice, tradotta = elementi[i]
+        elementi[i] = (f, campo, tradotta)
+        out.append([f.id, NOMI.get(campo, campo)])
+    return out
 
 
 def applica_lato(foglie, irrisolti: list | None = None) -> int:
@@ -442,6 +520,55 @@ def _rimanenze_per_natura(f, codice: str, diag: dict) -> str:
     return nuovo
 
 
+# Il capo di un conto di rimanenze, dalla sua descrizione: «RIM. FINALI», «RIM.FIN», «Rimanenze iniziali»,
+# «ESISTENZE INIZIALI». «Esistenze» da sola sono le iniziali; un testo che li nomina entrambi non decide.
+_RIMANENZE_FINALI = re.compile(r"FINAL|\bFIN\b")
+_RIMANENZE_INIZIALI = re.compile(r"INIZ")
+
+
+def _capo_rimanenze(testo: str) -> str | None:
+    t = (testo or "").upper()
+    finali, iniziali = bool(_RIMANENZE_FINALI.search(t)), bool(_RIMANENZE_INIZIALI.search(t))
+    if finali and not iniziali:
+        return "finali"
+    if iniziali and not finali:
+        return "iniziali"
+    if not finali and "ESISTENZ" in t:
+        return "iniziali"
+    return None
+
+
+def _segno_ce_colonna_unica(f, codice: str, convenzioni: tuple[int, int]) -> Decimal:
+    """Segno di un campo CE in modo "conti" a colonna unica, dove nessuna colonna fisica dice il lato.
+
+    Un campo a segno fisso prende il valore assoluto, come sempre. Un campo a segno libero
+    (``_CE_SEGNO_LIBERO``: le variazioni ce02/ce03/ce10 e i cambi ce16) no, perche' il suo segno
+    e' l'informazione (giro di dicembre 2026, slug ``ce10-segno-perso``):
+
+    - un conto di rimanenze che dice il suo capo prende il segno dal testo: le iniziali sono un
+      costo, le finali lo riducono, quindi in ce10 iniziali +, finali -; in ce02/ce03 (fra i
+      ricavi) il contrario. Un elenco di conti stampa iniziali e finali in lordo, senza meno;
+    - ce16 col testo che nomina solo la perdita (o solo l'utile) su cambi e' una perdita (un utile);
+    - altrimenti la variazione stampata (B.11 di uno schema di legge letto a conti, «-4.000»)
+      tiene il segno letto, moltiplicato per la convenzione di stampa del documento (``convenzioni``:
+      costi, ricavi; +1 quando li stampa positivi), come in ``_segno_ce_legge``."""
+    if codice not in _CE_SEGNO_LIBERO:
+        return abs(f.valore)
+    v = abs(f.valore)
+    capo = _capo_rimanenze(f.testo) if e_conto_rimanenze(f.testo) else None
+    if capo is not None and codice in ("ce02", "ce03", "ce10"):
+        riduce = (capo == "finali") if codice == "ce10" else (capo == "iniziali")
+        return -v if riduce else v
+    if codice == "ce16":
+        testo = (f.testo or "").upper()
+        if "PERDIT" in testo and "UTIL" not in testo:
+            return -v
+        if "UTIL" in testo and "PERDIT" not in testo:
+            return v
+    convenzione_costi, convenzione_ricavi = convenzioni
+    return f.valore * (convenzione_ricavi if codice in _CE_SEGNO_LIBERO_RICAVI else convenzione_costi)
+
+
 # la didascalia di legge della voce A del CE, col solo totale (mai «Totale valore della produzione», ne' A.1-A.5)
 _VALORE_PRODUZIONE = re.compile(r"^\s*A\s*\)\s*valore\s+della\s+produzione\b", re.I)
 
@@ -566,10 +693,15 @@ def da_foglie(foglie):
         if f.percorso == "SPP.A.VIII":
             # Qwen riserva VIII al portato a nuovo: una didascalia non riconosciuta (generica,
             # o mancante) non toglie fiducia al percorso esplicito, e il segno resta quello
-            # letto (nessuna contropartita per un conto di netto, come applica_lato).
-            pregresso += f.valore
+            # letto (nessuna contropartita per un conto di netto, come applica_lato) - salvo a
+            # sezioni contrapposte con una colonna del passivo riconoscibile: li' decide la
+            # colonna, come per il pregresso riconosciuto dalla didascalia (giro di dicembre
+            # 2026, slug ``segno-pregresso``: «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata
+            # nella colonna dell'attivo e' una perdita, non un utile).
+            v = _segno_pregresso(f, due_lati, lato_passivo, didascalia=False)
+            pregresso += v
             _grezzo(f)
-            diag["risultato_precedente"].append([f.id, f.percorso, str(f.valore.quantize(_C))])
+            diag["risultato_precedente"].append([f.id, f.percorso, str(v.quantize(_C))])
             continue
         if f.percorso in ("R", "SPP.A.IX"):
             # control_caption e' un test sulla didascalia: si applica SOLO qui, su un percorso
@@ -592,7 +724,11 @@ def da_foglie(foglie):
                 ambigue.append(f)
             continue
 
-        codice = campo_di_legge(f.percorso)
+        if f.percorso.startswith("SPP.") and _e_variazione_fondo(f.testo):
+            # una variazione del fondo ammortamento letta fra i debiti e' un fondo delle immobilizzazioni: la
+            # categoria la sceglie `_variazioni_fondo_alla_categoria_maggiore` (decisione del proprietario 2026-12-22)
+            f.percorso = "SPA.B.II.F"
+        codice = _campo_di_conto(f.percorso, f.testo)
         if codice is None and f.percorso == "CE.A":
             # «A) Valore della produzione» senza A.1-A.5 (un figlio letto lo avrebbe gia' escluso
             # come padre, sopra): la stessa regola di da_coppie (decisione del proprietario
@@ -608,7 +744,11 @@ def da_foglie(foglie):
         if famiglia(codice) in ("att", "pas"):
             _grezzo(f)
         per_famiglia[famiglia(codice)].append((f, codice, False))
+    diag["variazioni_fondo"] = _variazioni_fondo_alla_categoria_maggiore(per_famiglia.get("att", []))
     importi = defaultdict(Decimal)
+    convenzioni_colonna_unica = (
+        _convenzione_costi([(None, f.valore, c) for f, c, _t in per_famiglia.get("cos", ())]),
+        _convenzione_ricavi([(None, f.valore, c) for f, c, _t in per_famiglia.get("ric", ())]))
     for fam, elementi in per_famiglia.items():
         if fam in ("cos", "ric"):
             # Fix round 2 (ruling del proprietario, 2026-09-28): "la colonna decide, contro la
@@ -627,11 +767,14 @@ def da_foglie(foglie):
             if not due_lati:
                 # Colonna unica: _corsia degenera al segno stesso (nessuna colonna fisica da
                 # cui dedurre nulla - un "voto" qui sarebbe un voto sul segno letto, che e'
-                # esattamente cio' che non ci si puo' fidare), quindi ogni campo prende il
-                # valore assoluto, come un campo a segno fisso (test preesistente,
-                # colonna_unica: CE.A.1 letto -60 e' comunque un ricavo vero, +60,00).
+                # esattamente cio' che non ci si puo' fidare), quindi ogni campo a segno fisso
+                # prende il valore assoluto (test preesistente, colonna_unica: CE.A.1 letto -60
+                # e' comunque un ricavo vero, +60,00). I campi a segno libero no
+                # (``_segno_ce_colonna_unica``, giro di dicembre 2026, slug ``ce10-segno-perso``):
+                # una variazione stampata col meno e' una variazione negativa, e col valore
+                # assoluto l'utile si spostava di 2x il suo importo.
                 for f, codice, _t in elementi:
-                    v = abs(f.valore)
+                    v = _segno_ce_colonna_unica(f, codice, convenzioni_colonna_unica)
                     if v != f.valore:
                         diag["ce_segno_forzato"].append(
                             [f.id, codice, str(f.valore.quantize(_C)), str(v.quantize(_C))])
@@ -712,7 +855,7 @@ def da_foglie(foglie):
         importi["sp12g"] += pregresso.quantize(_C)
     diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
-    diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
+    diag["immobilizzazioni_negative"] = _immobilizzazioni_negative(bs)
 
     # Il risultato corrente non e' mai una somma di righe stampate: e' sempre l'utile del CE
     # gia' costruito sopra (diagnose, never fabricate - la memoria/CLAUDE.md: "The RISULTATO
@@ -858,7 +1001,7 @@ def da_coppie(coppie):
     +30.517/+7.831)."""
     diag = {"non_mappati": [], "escluse": [], "risultato_stampato": None, "lato_corretti": 0,
             "lato_irrisolti": [], "risultato_duplicato": [], "padri_esclusi": [],
-            "ce_segno_forzato": [], "valore_produzione_non_dettagliato": []}
+            "ce_segno_forzato": [], "valore_produzione_non_dettagliato": [], "sezione_solo_netto": []}
     # Si scarta solo la coppia IDENTICA (la stessa voce letta due volte, es. una pagina condivisa
     # fra lettura SP e CE). Lo stesso percorso con importi diversi sono voci distinte che la
     # legenda non separa (le sotto-lettere di B.III.2: budget_597 ne perdeva 26.268) e si sommano.
@@ -930,7 +1073,7 @@ def da_coppie(coppie):
                and any(v2 for q2, v2 in uniche if q2 == q)
                for q in tutti):
             continue
-        codice = campo_di_legge(p)
+        codice = _campo_di_conto(p)
         if codice is None and p == "CE.A":
             # «A) Valore della produzione» stampato senza A.1-A.5 (nessuna sotto-voce letta: altrimenti
             # il padre e' gia' caduto sopra). Decisione del proprietario 2026-11-19: va nei ricavi delle
@@ -938,6 +1081,15 @@ def da_coppie(coppie):
             # il CE restava coi soli costi (budget_1772/1774: milioni di sbilancio).
             codice = "ce01"
             diag["valore_produzione_non_dettagliato"].append(str(v.quantize(_C)))
+        if codice is None and p in ("CE.C", "CE.D") and v:
+            # «C) Proventi e oneri finanziari -40» (o la D) stampata col solo netto, senza le voci
+            # 15-17 (18-19): il CE micro e abbreviato. Nessun campo per la sezione intera: il netto va
+            # sulla voce del suo verso - proventi (ce14) o oneri (ce15), rivalutazioni (ce17a) o
+            # svalutazioni (ce17b) - e si dichiara. E' massa letta a cui si da' un nome, non un tappo;
+            # prima finiva in non_mappati e l'utile del CE si spostava di tanto.
+            codice = {("CE.C", True): "ce14", ("CE.C", False): "ce15",
+                      ("CE.D", True): "ce17a", ("CE.D", False): "ce17b"}[(p, v > 0)]
+            diag["sezione_solo_netto"].append([p, codice, str(v.quantize(_C))])
         if codice is None:
             diag["non_mappati" if p not in ("X", "R") else "escluse"].append([p, p, str(v.quantize(_C))])
             continue
@@ -961,7 +1113,7 @@ def da_coppie(coppie):
         importi[codice] += v
     diag["immobilizzazioni_solo_totale"] = _immobilizzazioni_solo_totale(importi)
     bs, ce = completa(_netta_fondi_negativi(dict(importi)))
-    diag["immobilizzazioni_negative_tagliate"] = _clamp_immobilizzazioni_negative(bs)
+    diag["immobilizzazioni_negative"] = _immobilizzazioni_negative(bs)
     diag["imposte_segno_dal_risultato"] = _imposte_col_segno_stampato(ce, diag)
     return bs, ce, diag
 

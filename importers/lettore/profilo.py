@@ -371,6 +371,27 @@ def _titolo_di_lato(r: RigaFisica, colonne: list[Colonna]) -> bool:
     return 0 < len(parole) < n and intestazione(" ".join(parole)) in (["Attivo"], ["Passivo"])
 
 
+# La testata a coppia dei due lati di una sezione contrapposta, senza un titolo di sezione: «Attività Passività»,
+# «Costi Ricavi», o le testate di colonna col lato in coda («Conto attività / Descrizione attività / Saldo
+# attività / Conto passività / ...», «Conto costi / ... / Saldo ricavi»). Le parole della testata si tolgono; se
+# restano esattamente i due lati di una sezione, la riga la apre. Un lato solo non basta (a meta' di un CE una
+# riga «Passivita'» resta un conto).
+_PAROLE_DI_COLONNA = {"conto", "conti", "codice", "cod", "descrizione", "anagrafica", "saldo", "saldi", "importo",
+                      "importi", "pagina", "pag", "dell", "del", "esercizio", "periodo", "e"}
+_LATI_DELLA_SEZIONE = {"attivo": ("SP", "A"), "attivita": ("SP", "A"), "passivo": ("SP", "P"),
+                       "passivita": ("SP", "P"), "costi": ("CE", "C"), "ricavi": ("CE", "R")}
+
+
+def _titolo_dai_due_lati(r: RigaFisica) -> str | None:
+    parole = re.findall(r"[a-z]+", _norm(_testo(r)))
+    resto = [p for p in parole if p not in _PAROLE_DI_COLONNA]
+    if not resto or any(p not in _LATI_DELLA_SEZIONE for p in resto):
+        return None
+    sezioni = {_LATI_DELLA_SEZIONE[p][0] for p in resto}
+    lati = {_LATI_DELLA_SEZIONE[p][1] for p in resto}
+    return sezioni.pop() if len(sezioni) == 1 and len(lati) == 2 else None
+
+
 _APRE_IL_CE = re.compile(r"^A\)?VALOREDELLAPRODUZIONE$")
 _CONTI_D_ORDINE = re.compile(r"^(?:TOTALE)?CONTID\W?ORDINE$")
 
@@ -509,13 +530,16 @@ def _senza_riepilogo(grezze: list[list[tuple]], titolo: int | None) -> list[list
     return grezze[:titolo + 1] + grezze[fine:]
 
 
-def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: list[str]) -> list[list[str]]:
+def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: list[str],
+             titoli_scartati: dict[int, list[tuple[float, str]]] | None = None) -> list[list[str]]:
     """Per pagina e riga, la sezione: l'ultimo titolo sopra la riga; sopra il primo titolo, la sezione della
     pagina prima finche' quella non si e' chiusa col suo totale; una pagina senza titoli che chiude con un
-    totale dell'altra sezione decide da se' (`collect_source_rows` 255-267, `sezione_della_chiusura`)."""
+    totale dell'altra sezione decide da se' (`collect_source_rows` 255-267, `sezione_della_chiusura`).
+    `titoli_scartati`: per pagina, i titoli stampati su righe tolte dal prospetto (la testata di colonna coi due
+    lati, «Conto costi / Saldo costi / Conto ricavi / Saldo ricavi», che apre il CE a meta' pagina)."""
     ultima, chiusa = "", False
     out = []
-    for righe in pagine:
+    for n_pagina, righe in enumerate(pagine, start=1):
         titoli = []
         ultimo_titolo = None
         for k, r in enumerate(righe):
@@ -524,9 +548,16 @@ def _sezioni(pagine: list[list[RigaFisica]], colonne: list[Colonna], avvisi: lis
                 s = _titolo_debole(r, colonne)
             if s is None and not titoli and (not ultima or chiusa) and _titolo_di_lato(r, colonne):
                 s = "SP"        # solo dove nessuna sezione e' aperta: a meta' di un CE «PASSIVO ...» resta un conto
+            if s is None and not titoli and not _ha_celle(r, colonne):
+                s = _titolo_dai_due_lati(r)
             if s is not None:
                 titoli.append((r.y, s))
                 ultimo_titolo = k
+        # la testata coi due lati vale solo dove nessun titolo esplicito la precede sulla pagina: sotto «CONTI
+        # D'ORDINE» la testata «Attivita' / Passivita'» non riapre lo stato patrimoniale
+        primo = min((y for y, _ in titoli), default=None)
+        titoli += [(y, s) for y, s in (titoli_scartati or {}).get(n_pagina, ()) if primo is None or y < primo]
+        titoli.sort()
         grezze = _tuple(righe)
         chiusura = _SEZIONI.get(sezione_della_chiusura(grezze) or "")
         if ultima and not chiusa and (titoli or chiusura in (None, ultima)):
@@ -578,6 +609,10 @@ _TITOLO_NOTA = re.compile(
 # debole: apre la nota solo se sotto non ci sono le prove di un prospetto (R12).
 _TITOLO_NOTA_DEBOLE = re.compile(r"^informazioni\b")
 _TITOLO_NOTA_OVUNQUE = ("possibilita di utilizzazione",)
+# I conti d'ordine (garanzie, impegni, beni di terzi) non sono partita doppia e non si importano mai (decisione del
+# proprietario 2026-12-22, n. 6): il loro titolo apre una parte che non e' prospetto, fino al titolo successivo, a un
+# titolo di sezione («CONTO ECONOMICO», «A) VALORE DELLA PRODUZIONE») o alla fine della pagina.
+_TITOLO_ORDINE = re.compile(r"^conti d\W?\s*ordine\b")
 # Il titolo di un prospetto e' tutto il rigo: il nome, e al piu' parti e date («STATO PATRIMONIALE - ATTIVO»,
 # «SITUAZIONE PATRIMONIALE dal 01/01/2026 al 30/09/2026»). «Conto economico i canoni corrisposti…» e' prosa.
 _TITOLO_PROSPETTO = re.compile(
@@ -618,6 +653,8 @@ def _titolo_parte(r: RigaFisica) -> str | None:
         return "nota"
     if _TITOLO_NOTA_DEBOLE.match(n):
         return "nota-debole"
+    if _TITOLO_ORDINE.match(n):
+        return "ordine"
     if _TITOLO_PROSPETTO.match(n):
         return "prospetto"
     return None
@@ -671,10 +708,17 @@ def _bande_del_documento(pagine: list[list[RigaFisica]], altezze: list[float], m
     dalla banda prima. Le righe di margine ripetute non sono titoli («Nota integrativa XBRL al … Pag. N»)."""
     bande: list[_Banda] = []
     stato: str | None = None
+    prima_dell_ordine: str | None = None
     for n, righe in enumerate(pagine):
         corrente: _Banda | None = None
+        if stato == "ordine":
+            stato = prima_dell_ordine       # i conti d'ordine finiscono con la loro pagina
         for r in righe:
             t = None if (_nel_margine(r, altezze[n]) and chiave_ripetuta(_testo(r)) in margini) else _titolo_parte(r)
+            if t is None and stato == "ordine" and not _importi_grezzi(r) and _titolo_sezione(r, []) in ("SP", "CE"):
+                t = "prospetto"             # un titolo di sezione chiude i conti d'ordine
+            if t == "ordine" and stato != "ordine":
+                prima_dell_ordine = stato
             if t is not None:
                 stato, corrente = t, None
             if corrente is None:
@@ -720,7 +764,7 @@ def _parti(pagine: list[list[RigaFisica]], altezze: list[float], margini: set[st
     larghezza = max(len(principali), 2)
     provate = set()
     for i, b in enumerate(bande):
-        if b.parte != "nota" and b.prove(larghezza):
+        if b.parte not in ("nota", "ordine") and b.prove(larghezza):
             b.parte = "prospetto"
             provate.add(i)
         elif b.parte == "nota-debole":
@@ -737,7 +781,8 @@ def _parti(pagine: list[list[RigaFisica]], altezze: list[float], margini: set[st
             proprie_prima = _bordi(fuori, minimo=3)
         elif importi:
             proprie_prima = []
-    return {id(r): b.parte for b in bande for r in b.righe}
+    # i conti d'ordine restano fuori dal prospetto come «altro»: nessuna foglia, nessuna ancora, nessuna colonna
+    return {id(r): "altro" if b.parte == "ordine" else b.parte for b in bande for r in b.righe}
 
 
 def _bordi(xs: list[float], minimo: int = 2) -> list[float]:
@@ -994,6 +1039,10 @@ _STACCO_SEGNO = 3.0
 
 
 _TOL_COLONNA_SEGNI = 1.5
+# Trattini allineati che fanno una colonna di segni su una pagina; due bastano su una pagina d'un documento che ha
+# gia' una colonna di segni riconosciuta su un'altra (`_segni_in_colonna`).
+_MIN_SEGNI_IN_COLONNA = 3
+_MIN_SEGNI_ALTRA_PAGINA = 2
 
 
 def in_colonna_di_segni(pagina: int, x1: float, segni_colonna: frozenset[tuple[int, float]]) -> bool:
@@ -1007,7 +1056,8 @@ def meno_staccato(parole: list[Parola], i: int, trovati: list, pagina: int = 0,
     """La parola `i` e' un trattino che fa da segno meno all'importo che la segue, e che sta in una colonna mentre il
     trattino no. Due forme: a un soffio dall'importo («Utile (Perdita) dell'esercizio - 1.000»; due trattini
     di fila, «merci - - 300», sono una convenzione che non si legge dal solo segno), oppure in una colonna di
-    segni, trattini allineati sulla stessa x in tre o piu' righe della pagina («Passivo B) IMMOBILIZZAZIONI - FONDI
+    segni, trattini allineati sulla stessa x in tre o piu' righe della pagina (due, se un'altra pagina ha gia' la sua
+    colonna di segni: `_segni_in_colonna`) («Passivo B) IMMOBILIZZAZIONI - FONDI
     -   1.000»: a 33 pt dall'importo, ma sempre alla stessa x)."""
     if i + 1 >= len(parole) or parole[i].testo not in _TRATTINI or trovati[i] is not None or trovati[i + 1] is None:
         return False
@@ -1025,7 +1075,8 @@ def _segni_in_colonna(righe: list[RigaFisica], colonne: list[Colonna],
                       intere: frozenset[int]) -> frozenset[tuple[int, float]]:
     """(pagina, x media) dei gruppi di trattini che fanno una colonna di segni: tre o piu' trattini fuori colonna,
     ciascuno subito prima di un importo in colonna ma a piu' di un soffio da lui, con il bordo destro entro ±1,5 pt
-    gli uni dagli altri."""
+    gli uni dagli altri. Su una pagina senza una colonna sua ne bastano due quando un'altra pagina del documento ne
+    ha una."""
     per_pagina: dict[int, list[float]] = {}
     for r in righe:
         trovati = [_in_colonna(p, colonne, intere) for p in r.parole]
@@ -1035,15 +1086,26 @@ def _segni_in_colonna(righe: list[RigaFisica], colonne: list[Colonna],
                 imp = leggi_importo(r.parole[i + 1].testo)
                 if imp is not None and imp.forma != "zero" and imp.valore > 0:
                     per_pagina.setdefault(r.pagina, []).append(p.x1)
-    out = set()
-    for pagina, xs in per_pagina.items():
-        gruppo: list[float] = []
+    def _gruppi(xs: list[float]) -> list[list[float]]:
+        gruppi, gruppo = [], []
         for x in sorted(xs) + [float("inf")]:
             if gruppo and x - gruppo[-1] > _TOL_COLONNA_SEGNI:
-                if len(gruppo) >= 3:
-                    out.add((pagina, sum(gruppo) / len(gruppo)))
+                gruppi.append(gruppo)
                 gruppo = []
             gruppo.append(x)
+        return gruppi
+
+    out = set()
+    for pagina, xs in per_pagina.items():
+        out.update((pagina, sum(g) / len(g)) for g in _gruppi(xs) if len(g) >= _MIN_SEGNI_IN_COLONNA)
+    if out:
+        # Un documento che ha gia' una colonna di segni su una pagina la tiene sulle altre: li' bastano due trattini
+        # allineati (giro di dicembre 2026, slug `meno-staccato-dall-importo`: sulla pagina del passivo i soli VIII
+        # e IX col meno, e la perdita dell'esercizio diventava un utile). Uno solo resta un separatore possibile.
+        con_colonna = {p for p, _ in out}
+        for pagina, xs in per_pagina.items():
+            if pagina not in con_colonna:
+                out.update((pagina, sum(g) / len(g)) for g in _gruppi(xs) if len(g) >= _MIN_SEGNI_ALTRA_PAGINA)
     return frozenset(out)
 
 
@@ -1268,7 +1330,12 @@ def profilo_documento(righe: list[RigaFisica], *, altezze: dict[int, float] | No
     elif indizio.split()[1] not in _MACRO_ATTESA[tipo]:
         avvisi.append(f"tipo {tipo}, ma il {indizio} (solo un indizio)")
 
-    per_riga = _sezioni(pagine, colonne, avvisi)
+    titoli_scartati: dict[int, list[tuple[float, str]]] = {}
+    for n, rr in enumerate(pagine_tutte, start=1):
+        for r in rr:
+            if (r.pagina, r.y) in scartate and not _ha_celle(r, colonne) and (s := _titolo_dai_due_lati(r)):
+                titoli_scartati.setdefault(n, []).append((r.y, s))
+    per_riga = _sezioni(pagine, colonne, avvisi, titoli_scartati)
     sezioni_righe = {(r.pagina, r.y): s for rr, ss in zip(pagine, per_riga) for r, s in zip(rr, ss)}
     sezioni_lati = _sezioni_dei_lati(pagine, colonne, confine, confini) if confine is not None and not contrapposto \
         else {}

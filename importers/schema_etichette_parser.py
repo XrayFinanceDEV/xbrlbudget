@@ -32,7 +32,7 @@ from decimal import Decimal
 from typing import Iterable, Optional
 
 from importers.import_snello.percorsi import completa
-from importers.lettore.tavola import campo_di_legge
+from importers.lettore.tavola import campo_di_legge, campo_imposte_anticipate_oltre
 
 _C = Decimal("0.01")
 _TOLLERANZA = Decimal("0.05")
@@ -137,7 +137,8 @@ def _campo(sez: str, t: tuple[str, ...], scad: Optional[str] = None) -> Optional
     if sez == "CE":
         return campo_di_legge(".".join(("CE", *t)))
     p = ".".join((sez, *t, *((scad,) if scad else ())))
-    return campo_di_legge(p)
+    # imposte anticipate senza scadenza stampata: oltre 12 mesi (regola D14, decisione del proprietario 2026-12-22)
+    return campo_imposte_anticipate_oltre(p)
 
 
 def _segno(sez: str, t: tuple[str, ...]) -> int:

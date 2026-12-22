@@ -22,13 +22,17 @@ from importers.lettore.totali import (DICE_ATTIVO, DICE_PASSIVO, DICE_TOTALE, _C
                                       _RISULTATO, _RISULTATO_ESERCIZIO, _controllo_sotto, _costo_del_risultato,
                                       _norm, _risultato, _su_schema, _valore_di_somma, valore_nel_totale)
 from importers.schema_etichette_parser import percorso as _percorso_etichetta
+from importers.subtotali_stampati import subtotali_accanto_ai_conti
 
 _ZERO = Decimal(0)
 _RUOLI_VALORE = ("esercizio", "saldo")
 
 # Un'etichetta fatta delle sole parole del risultato («Utile», «Perdita», «Utile (perdita)», «Risultato netto») e' il
 # risultato anche senza «esercizio»: fra i costi a pareggio di un conto economico contrapposto non e' un costo
-_RISULTATO_NUDO = re.compile(r"^\W*(?:utile|perdita|risultato)(?:\W+(?:utile|perdita|netto|netta|del|di|periodo))*\W*$")
+# «Utile stato patrimoniale» / «Utile conto economico»: il risultato che un elenco a sezioni stampa in calce a ciascun
+# prospetto (giro di dicembre 2026), non un conto del netto ne' un ricavo
+_RISULTATO_NUDO = re.compile(r"^\W*(?:utile|perdita|risultato)(?:\W+(?:utile|perdita|netto|netta|del|di|periodo"
+                             r"|stato\W+patrimoniale|conto\W+economico))*\W*$")
 
 
 def e_riga_del_risultato(etichetta: str) -> bool:
@@ -113,12 +117,27 @@ def _dominante(doc: Documento, colonne: list[Colonna]) -> Colonna | None:
     return None
 
 
+class ColonnaNonDeterminata(ValueError):
+    """Il documento non dice quale colonna e' il periodo corrente: il lettore si ferma e lo dichiara, non indovina."""
+
+
 def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
-    """(corrente, precedente) fra le colonne di esercizio o di saldo; differenze e percentuali mai."""
+    """(corrente, precedente) fra le colonne di esercizio o di saldo; differenze e percentuali mai.
+
+    La corrente la dice il documento: la colonna di valori piu' recente per data (`colonne._corrente`), l'unica
+    colonna di valori, o l'unico periodo di una coppia parziali/totali. Fra piu' colonne datate con la stessa data
+    piu' recente, la prima di quelle (lo stesso periodo). Piu' periodi senza alcuna data, o colonne dare/avere senza
+    una colonna di saldo, sollevano `ColonnaNonDeterminata`: prima si prendeva la colonna piu' a sinistra, e il saldo
+    iniziale, il dare, la colonna «Dettaglio» o quella dei mastri diventavano l'esercizio corrente e il precedente
+    (dicembre 2026, `lettore-colonna-corrente-indovinata`)."""
     valori = [c for c in doc.colonne if c.ruolo in _RUOLI_VALORE]
     if any(c.lato == "L" for c in valori):     # contrapposte: le colonne di riferimento sono quelle di sinistra,
         valori = _piene(doc, [c for c in valori if c.lato == "L"])   # quelle di destra con `_colonna_della_riga`
     if not valori:
+        lati = sorted(c.indice + 1 for c in doc.colonne if c.ruolo in ("dare", "avere"))
+        if lati:
+            raise ColonnaNonDeterminata(f"colonna corrente non determinata: colonne dare/avere ({lati}) senza una "
+                                        "colonna di saldo")
         return None, None
     # Una coppia parziali -> totali (Q1) e' UN periodo: si legge sulla colonna dei totali, e i conti sui parziali
     # (`_cella`). La data puo' stare sopra una sola delle due: la colonna dei totali non e' mai il «precedente» dei
@@ -132,7 +151,10 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
         col = per_indice.get(totali, c)
         return col, membri, col.fine or next((per_indice[m].fine for m in membri if per_indice[m].fine), None)
 
-    corrente, membri_c, fine_c = periodo(next((c for c in valori if c.corrente), valori[0]))
+    scelta = _colonna_corrente(doc, valori, periodo)
+    if scelta is None:          # colonne che stampano gli stessi numeri (`_copie`): un periodo, nessun precedente
+        return valori[0].indice, None
+    corrente, membri_c, fine_c = periodo(scelta)
     altre, visti = [], set(membri_c)
     for c in valori:
         if c.ruolo != "esercizio" or c.indice in visti:
@@ -145,6 +167,51 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
     prima = [(c, f) for c, f in altre if f and fine_c and f < fine_c]
     precedente = max(prima, key=lambda x: x[1])[0] if prima else altre[0][0]
     return corrente.indice, precedente.indice
+
+
+_MIN_RIGHE_COPIA = 4
+
+
+def _copie(doc: Documento, colonne: list[Colonna]) -> bool:
+    """Le colonne di valori senza data stampano gli stessi numeri: su ogni riga del prospetto con un importo diverso da
+    zero in una di esse, tutte lo portano e uguale, su almeno `_MIN_RIGHE_COPIA` righe («Rettifiche · Importazione ·
+    Differenza» con la differenza sempre zero, dicembre 2026). E' un valore solo: qualunque delle colonne si legga il
+    numero e' lo stesso, e nessuna e' un esercizio precedente. Basta una riga diversa, o un importo in una sola, e non
+    lo sono: due esercizi non si scelgono."""
+    if len(colonne) < 2:
+        return False
+    uguali = 0
+    for r in doc.righe_del_prospetto():
+        valori = [c.valore if (c := r.celle.get(col.indice)) is not None else None for col in colonne]
+        if not any(valori):
+            continue
+        if any(v is None or v != valori[0] for v in valori):
+            return False
+        uguali += 1
+    return uguali >= _MIN_RIGHE_COPIA
+
+
+def _colonna_corrente(doc: Documento, valori: list[Colonna], periodo) -> Colonna | None:
+    """La colonna corrente che il documento dice (vedi `colonne_utili`), o `ColonnaNonDeterminata`; None se le
+    colonne senza data sono copie l'una dell'altra (`_copie`)."""
+    marcata = next((c for c in valori if c.corrente), None)
+    if marcata is not None:
+        return marcata
+    gruppi: dict[int, tuple[Colonna, object]] = {}      # un periodo (la colonna dei totali di una coppia) -> la prima
+    for c in valori:
+        col, _, fine = periodo(c)
+        gruppi.setdefault(col.indice, (c, fine))
+    if len(gruppi) == 1:
+        return valori[0]
+    datate = [(c, f) for c, f in gruppi.values() if f is not None]
+    if datate:
+        recente = max(f for _, f in datate)
+        return next(c for c, f in datate if f == recente)
+    if _copie(doc, [c for c, _ in gruppi.values()]):
+        return None
+    raise ColonnaNonDeterminata(
+        f"colonna corrente non determinata: {len(gruppi)} colonne di valori senza data "
+        f"({', '.join(str(c.indice + 1) for c, _ in gruppi.values())}) e nessuna testata che ne dica il ruolo")
 
 
 # --------------------------------------------------------------------------------------
@@ -660,9 +727,20 @@ def _verso_dal_totale(r: Riga, per_id: dict[str, Riga]) -> str | None:
         padre = per_id[corrente.padre]
         m = _TOTALE_DEL_VERSO.search(_norm(padre.etichetta))
         if m:
-            return ("costo" if m.group(1) == "costi" else "ricavo") if corrente.padre_verificato else None
+            return ("costo" if m.group(1) == "costi" else "ricavo") \
+                if corrente.padre_verificato or _eco_del_padre(corrente, padre) else None
         corrente = padre
     return None
+
+
+def _eco_del_padre(r: Riga, padre: Riga) -> bool:
+    """La riga e' l'unico membro del padre, con lo stesso importo, ed e' a sua volta un totale («RICAVI» sotto
+    «TOTALE RICAVI»): la catena di un solo membro resta un'ipotesi per le somme (R14), ma per il percorso di legge e
+    per il verso vale come il padre (la stessa regola di `_Percorsi._eco`). Senza, i ricavi di un elenco a colonna
+    unica che stampa «RICAVI» e poi «TOTALE RICAVI» restavano senza verso (giro di dicembre 2026)."""
+    if not r.totale or not any(g == (r.id,) for g in padre.figli.values()):
+        return False
+    return bool({c.valore for c in padre.celle.values()} & {c.valore for c in r.celle.values() if c.valore})
 
 
 # Una voce di legge stampata sulla riga della sua lettera madre («C) Proventi e oneri finanziari - 17) Interessi»,
@@ -729,8 +807,11 @@ def _e_saldo(doc: Documento, r: Riga, colonna: int) -> bool:
     if r.lato != "U":
         return False
     ruolo = next((c.ruolo for c in doc.colonne if c.indice == colonna), None)
+    # il saldo avere stampato nella sua colonna accanto al saldo dare (`colonne._saldi_affiancati`): il segno lo da' la
+    # colonna, come una lettera D/A
     segno_stampato = (bool(doc.profilo.negativi & {"meno", "parentesi", "meno-finale", "meno-staccato", "meno-colonna"})
-                      or colonna in doc.profilo.marcatori)
+                      or colonna in doc.profilo.marcatori
+                      or any(c.saldo_di == colonna for c in doc.colonne))
     if not segno_stampato:
         return False
     return ruolo == "saldo" or (ruolo == "esercizio" and _saldo_dai_generali(doc, colonna))
@@ -961,20 +1042,89 @@ def _di_cui_che_ripartiscono(doc: Documento, r: Riga, col: int, per_id: dict[str
     return len(gruppo) >= 2 and all(f in per_id and _DI_CUI.search(_norm(per_id[f].etichetta)) for f in gruppo)
 
 
+# Le parole di una riga di riepilogo: le sezioni, i loro totali e il risultato («ATTIVO», «PASSIVO», «COSTI», «RICAVI»,
+# «UTILE STATO PATRIMONIALE», «SBILANCIO», «TOTALE A PAREGGIO»). Un conto ha sempre una parola che ne dice la natura
+_PAROLE_DI_RIEPILOGO = {"attivo", "attivita", "passivo", "passivita", "costi", "ricavi", "utile", "utili", "perdita",
+                        "perdite", "risultato", "sbilancio", "totale", "totali", "generale", "stato", "patrimoniale",
+                        "conto", "economico", "esercizio", "periodo", "pareggio", "a", "e", "d", "del", "dell", "di"}
+# il nome di sezione che la riga deve portare, per la sezione in cui sta: nello SP «Costi» e' il costo storico di
+# un'immobilizzazione (con i suoi fondi sotto), non un riepilogo; fuori dai prospetti (il quadro in calce) ogni nome
+_NOMI_DI_RIEPILOGO = {"SP": {"attivo", "attivita", "passivo", "passivita", "sbilancio"},
+                      "CE": {"costi", "ricavi", "sbilancio"}}
+_NOMI_DI_RIEPILOGO[""] = _NOMI_DI_RIEPILOGO["SP"] | _NOMI_DI_RIEPILOGO["CE"] | {"utile", "perdita", "risultato"}
+
+
+def _solo_riepilogo(r: Riga) -> bool:
+    parole = re.findall(r"[a-z]+", _nome(r))
+    nomi = _NOMI_DI_RIEPILOGO.get(r.sezione, _NOMI_DI_RIEPILOGO[""])
+    return (not r.codice and bool(parole) and all(w in _PAROLE_DI_RIEPILOGO for w in parole)
+            and any(w in nomi for w in parole))
+
+
+def _riepiloghi_ripetuti(doc: Documento, righe: list[Riga], colonna: int) -> set[str]:
+    """Le righe di riepilogo che ripetono un totale stampato altrove, mai conti: «ATTIVO 5.000,00» in testa a ogni
+    pagina col totale dell'attivo, il quadro «RISULTATO D'ESERCIZIO» in calce (ATTIVO / PASSIVO / UTILE STATO
+    PATRIMONIALE / COSTI / RICAVI / UTILE CONTO ECONOMICO / SBILANCIO) che ripete i totali dei prospetti (giro di
+    dicembre 2026: contate come foglie senza sezione, o sommate all'attivo, impedivano ogni pareggio). Una riga fatta
+    delle sole parole di riepilogo (senza codice conto) e' una ripetizione se il suo importo sulla colonna e' stampato
+    da un totale del documento, o da una riga con la stessa etichetta stampata prima. Il risultato d'esercizio resta
+    una foglia (lo tratta chi compone) salvo che, fuori da SP e CE, ripeta una riga identica stampata prima."""
+    def valore(r: Riga):
+        col = _colonna_della_riga(doc, colonna, r)
+        c = _cella(doc, r, col) if col is not None else None
+        return c.valore if c is not None and c.valore else None
+
+    totali = {v for r in righe if (r.totale or DICE_TOTALE.search(_nome(r))) and (v := valore(r)) is not None}
+    viste: set[tuple[str, object]] = set()
+    out: set[str] = set()
+    for r in righe:
+        v = valore(r)
+        if v is None or not _solo_riepilogo(r):
+            continue
+        chiave = (" ".join(re.findall(r"[a-z]+", _nome(r))), v)
+        if e_riga_del_risultato(r.etichetta):
+            ripetuta = r.sezione not in ("SP", "CE") and chiave in viste
+        else:
+            ripetuta = chiave in viste or (v in totali and not r.totale)
+        if ripetuta:
+            out.add(r.id)
+        viste.add(chiave)
+    return out
+
+
+def _subtotali_ad_asterischi(righe: list[Riga]) -> set[str]:
+    """Gli id dei subtotali col codice ad asterischi stampati accanto ai loro conti, per lato e sezione nell'ordine
+    del documento (`subtotali_stampati`, decisione del proprietario 2026-12-22, n. 5): quando i conti non sommano al
+    subtotale nessun totale lo riconosce, e senza questa regola sarebbe una foglia accanto ai suoi conti."""
+    per_lato: dict[tuple[str, str], list[Riga]] = {}
+    for r in righe:
+        per_lato.setdefault((r.lato, r.sezione), []).append(r)
+    out: set[str] = set()
+    for seq in per_lato.values():
+        out |= {seq[i].id for i in subtotali_accanto_ai_conti([r.codice for r in seq])}
+    return out
+
+
 def _foglie_grezze(doc: Documento, colonna: int) -> list[Foglia]:
     dal_saldo = 0
     righe = doc.righe_del_prospetto()
+    subtotali = _subtotali_ad_asterischi(righe)
     per_id = {r.id: r for r in righe}
     ordine = {r.id: k for k, r in enumerate(doc.righe)}
     pos = _scorri(righe, doc.contrapposto)
     perc = _Percorsi(righe, pos)
     out: list[Foglia] = []
     prima_sul_lato: dict[str, Riga] = {}
+    ripetuti = _riepiloghi_ripetuti(doc, righe, colonna)
     for r in righe:
         precedente, prima_sul_lato[r.lato] = prima_sul_lato.get(r.lato), r
         col = _colonna_della_riga(doc, colonna, r)
         if _CONTI_D_ORDINE.search(_norm(" ".join((r.etichetta,) + tuple(r.percorso)))):
             continue        # conti d'ordine («Sistema improprio …»): non sono conti dello stato patrimoniale (Fase 5)
+        if r.id in ripetuti:
+            continue        # la ripetizione di un totale stampato altrove (`_riepiloghi_ripetuti`), mai un conto
+        if r.id in subtotali:
+            continue        # un subtotale ad asterischi i cui conti non sommano: si ignora, restano i conti
         if r.intestazione or col is None or _cella(doc, r, col) is None or _chiude_su(doc, r, col, per_id, ordine) \
                 or (_e_controllo(r) and not _totale_senza_conti(r, precedente)
                     and not _di_cui_che_ripartiscono(doc, r, col, per_id)):
@@ -1226,7 +1376,8 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             macro = next(iter(macro_foglie))
         elif macro_foglie - {macro}:
             continue                    # una foglia sotto il totale si risolve altrove: il totale non e' questa macro
-        v = _importo(doc, t, colonna, per_id, pos[t.id].lato_sp, _verso_ce(t, macro))
+        v = _al_lato(doc, t, c, pos[t.id].lato_sp, _verso_ce(t, macro),
+                     _importo(doc, t, colonna, per_id, pos[t.id].lato_sp, _verso_ce(t, macro)))
         if v is not None:
             if costi_negativi and macro in _MACRO_COSTI and macro not in _MACRO_RICAVI:
                 v = -v          # come le sue foglie (`_costi_col_segno_normale`)
@@ -1241,7 +1392,7 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             continue
         r = ([x for x in lista if x.totale] or lista)[-1]
         lato = "A" if chiave == "attivo" else "P"
-        v = _importo(doc, r, colonna, per_id, lato, None)
+        v = _al_lato(doc, r, col(r), lato, None, _importo(doc, r, colonna, per_id, lato, None))
         if v is not None:
             aggiungi(chiave, v, r.id, tuple(f.id for f in tutte if f.lato_sp == lato))
 
@@ -1261,6 +1412,16 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             c = col(r)
             aggiungi("utile", v, r.id, _sotto(r, per_id, ids, c, coppie) if r.totale and c is not None else ())
     return out
+
+
+def _al_lato(doc: Documento, r: Riga, col: int | None, lato_sp: str | None, verso: str | None,
+             v: Decimal | None) -> Decimal | None:
+    """Il totale stampato in una colonna di saldi fuori profilo (il saldo avere accanto al saldo dare,
+    `colonne._saldi_affiancati`) col segno normale del suo lato, come le foglie sotto di lui (`_lato_dal_saldo`):
+    senza, il totale del passivo restava negativo e nessuna somma di foglie poteva rifarlo."""
+    if v is None or col is None or not any(c.saldo_di == col for c in doc.colonne) or not _e_saldo(doc, r, col):
+        return v
+    return _lato_dal_saldo(r, lato_sp, verso, v)[2] if (lato_sp or verso) else v
 
 
 def senza_colonna(doc: Documento, colonna: int) -> tuple[str, ...]:

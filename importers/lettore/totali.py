@@ -316,9 +316,16 @@ def _cerca(serie: _Serie, passo: list[int], i: int, kmin: int, valori: list[Deci
         if pieni and (s == bersaglio if oltre_il_tetto else abs(s - bersaglio) <= tol):
             if pieni < kmin:
                 return in_tolleranza
-            if pieni == 1 and (s != bersaglio or _meno_rientrato(serie, membri, i) or _controllo_figlio_unico(
-                    serie, membri, i)):
+            if pieni == 1 and (_meno_rientrato(serie, membri, i) or _controllo_figlio_unico(serie, membri, i)):
                 return in_tolleranza
+            if pieni == 1 and s != bersaglio:
+                # una catena vale solo esatta: un figlio unico entro la tolleranza non e' una chiusura, e la ricerca
+                # prosegue verso la chiusura esatta («Fornitori 1.500,39» = «Fornitori Italia 1.500,38» + «Fatture da
+                # ricevere 0,01», giro di dicembre 2026); fermarsi qui lasciava il mastro foglia, contato due volte
+                if valori[j]:
+                    parziali.setdefault(s, len(membri))
+                j = passo[j]
+                continue
             if _chiusura_piu_esterna(serie, membri, i):
                 return in_tolleranza
             if not bersaglio and not serie.controllo[i] and pieni != 2:
@@ -352,7 +359,7 @@ def _partite_che_si_annullano(serie: _Serie, membri: list[int], inizio: int, i: 
                                 and not r.figli and not r.totale for r in tratto)
 
 
-_NOME_FONDO = re.compile(r"\bf\.?\s*/\s*amm|\bf\.?\s*do\b|\bfondo\b|\bfondi\b|ammortament")
+_NOME_FONDO = re.compile(r"\bf[.,]*\s*/\s*amm|\bf\s*[.,]*\s*do\b|\bfondo\b|\bfondi\b|ammortament")
 
 
 def _costo_e_suo_fondo(serie: _Serie, membri: list[int], valori: list[Decimal]) -> bool:
@@ -435,8 +442,17 @@ def _meno_rientrato(serie: _Serie, membri: list[int], i: int) -> bool:
     totale = serie.righe[i]
     if totale.x is None or serie.controllo[i] or membri[0] < i:
         return False
-    return any(serie.valori[m] and serie.righe[m].x is not None and serie.righe[m].x < totale.x - _SCALINO
-               for m in membri)
+    return any(serie.valori[m] and _x_del_figlio(serie.righe[m]) is not None
+               and _x_del_figlio(serie.righe[m]) < totale.x - _SCALINO for m in membri)
+
+
+def _x_del_figlio(r: Riga) -> float | None:
+    """Il rientro di un figlio: per un conto col codice, dove comincia la descrizione, non il codice. Un gestionale
+    stampa i titoli dei sotto-mastri rientrati e i codici dei loro conti in una colonna piu' a sinistra («Spese per
+    beni» a 44, «7001234 Materie di consumo» col codice a 20 e la descrizione a 60, giro di dicembre 2026): misurato
+    sul codice, ogni conto sembrava meno rientrato del suo titolo. Il totale resta misurato dove comincia la riga:
+    un figlio stampato a sinistra del suo totale anche con la descrizione resta meno rientrato."""
+    return r.x_etichetta if r.codice and r.x_etichetta is not None else r.x
 
 
 def _controllo_figlio_unico(serie: _Serie, membri: list[int], i: int) -> bool:

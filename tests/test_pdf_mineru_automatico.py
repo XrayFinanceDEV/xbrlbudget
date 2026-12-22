@@ -110,3 +110,21 @@ def test_uno_sfondo_con_i_font_del_gestionale_resta_un_pdf_di_testo():
     assert _e_una_scansione(_scansione_con_ocr(fonts=1))
     assert not _e_una_scansione(_scansione_con_ocr(fonts=3))
     assert not _e_una_scansione(_pdf(con_testo=True))
+
+
+
+def test_mineru_che_non_risponde_si_dichiara_anche_sul_rifiuto(ctx):  # noqa: F811
+    # un rifiuto (422) non deve perdere l'avviso: l'utente deve sapere che MinerU non c'era
+    client, settings, imports_router, mc, mp = ctx
+    from importers.import_pdf.verdetti import PDFImportError
+
+    def rifiuta(**kwargs):
+        raise PDFImportError("Il documento è una scansione contabile, ma dal testo ricostruito con l'OCR non si è "
+                             "letto alcuno Stato Patrimoniale.")
+
+    mp.setattr(imports_router, "import_pdf_balance_sheet", rifiuta)
+    mp.setattr(mc, "MinerUClient", _fake_client_cls(health_exc=mc.MinerUUnavailableError("giu'")))
+    r = _carica(client, _pdf(con_testo=False))
+    assert r.status_code == 422
+    assert r.json()["detail"]["avviso_ocr"].startswith("OCR MINERU NON DISPONIBILE")
+    assert r.json()["detail"]["categoria"] == "scansione"

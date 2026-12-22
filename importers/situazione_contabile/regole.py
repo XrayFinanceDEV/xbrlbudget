@@ -391,7 +391,7 @@ def _classify_sp_attivo(desc_upper: str) -> str:
 # `F.DO AMM.TO`, `F/AMM.`, `FDO AMM`, `FONDO AMMORTAMENTO`, `F.DI AMMOR.TO`...
 # Ancorata a inizio riga perche' i conti di fondo esordiscono sempre con la dicitura.
 _FONDO_AMM_HEAD_RE = re.compile(
-    r"^\s*(?:F\s*[./]\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
+    r"^\s*(?:F\s*[.,/]+\s*D[OI]|FD[OI]|FOND[OI]|F)\s*[./]?\s*"
     r"AMM(?:ORT\w*|\.?\s*TO|\.?\s*NTO)?\s*[./]?\s*"
 )
 # Forma canonica contro cui e' scritta l'intera tabella `_SP_PASSIVO_RULES`.
@@ -449,7 +449,8 @@ def _sp02_detail_field(desc_upper: str) -> Optional[str]:
         return 'sp02f_immob_in_corso'
     # migliorie su beni di terzi ("MAN. E RIPARAZ. SU BENI DI TERZI", Santini): B.I.7
     if _kw_any(desc_upper, ['PLURIENN', 'IMMATERIAL', 'BENI DI TERZ', 'BENI TERZI', 'MANUT',
-                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']):
+                            'RIPARAZ', 'MAN.E RIP', 'MIGLIORIE']) \
+            or re.search(r'\bIMMAT\b', desc_upper):     # «F/AMM IMMOBILIZZAZIONI IMMAT.» abbreviato
         return 'sp02g_altre_immob_imm'
     return None
 
@@ -477,6 +478,22 @@ def _sp03_detail_field(desc_upper: str) -> Optional[str]:
             or re.search(r'\bIMP\b', desc_upper)):
         return 'sp03b_impianti_macchinari'
     return None
+
+
+# Una variazione del fondo ammortamento che non nomina la famiglia del cespite («VARIAZ.FONDO AMM.TO AL
+# 31/10», la contropartita delle quote stimate in una situazione infrannuale) va sulla categoria di
+# immobilizzazioni con l'importo piu' grande, dello stesso lato e dello stesso anno: decisione del proprietario
+# 2026-12-22. Prima finiva sulle materiali per ripiego (o restava senza classe nel lettore).
+_VARIAZIONE_FONDO_AMM_RE = re.compile(
+    r'\bVAR(?:IAZ\w*)?\.?\s*(?:DEL\s+|DEI\s+)?F(?:ONDO|ONDI|\.?\s?DO|\.?\s?DI)\b\.?\s*(?:DI\s+)?AMM')
+
+
+def _variazione_fondo_senza_famiglia(desc_upper: str) -> bool:
+    """Una variazione del fondo ammortamento che non dice di quale cespite (ne' una famiglia di dettaglio, ne'
+    materiali/immateriali)."""
+    d = desc_upper.upper()
+    return (bool(_VARIAZIONE_FONDO_AMM_RE.search(d)) and _sp02_detail_field(d) is None
+            and _sp03_detail_field(d) is None and not re.search(r'\bMATER', d))
 
 def _sp04_detail_field(desc_upper: str) -> Optional[str]:
     if 'PARTECIPAZ' in desc_upper:

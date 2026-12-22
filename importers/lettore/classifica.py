@@ -20,6 +20,7 @@ from decimal import Decimal
 from importers import llm_provider
 from importers.llm_provider import ContestoEccessivo, LLMProviderError, RispostaTroncata
 from importers.lettore import regole_proprietario, tavola
+from importers.lettore._ereditati import variazione_fondo_senza_famiglia
 from importers.lettore.foglie import Ancora, Foglia, gettoni_di_legge
 from importers.lettore.totali import _norm
 
@@ -68,7 +69,7 @@ NOTA_VOTO = "Nota: questo blocco non torna contro il totale stampato nel documen
 class Classe:
     macro: str | None          # "sp06"; None = senza classe
     dettaglio: str | None      # "sp06a"; None = non noto (la foglia va nel secchio «altri» della macro)
-    fonte: str                 # "legale" | "modello" | "voto" | "nessuna" | "errore" (il modello ha fallito)
+    fonte: str                 # "legale" | "regola" (il nome, `_da_regola`) | "modello" | "voto" | "nessuna" | "errore"
     voti: tuple[str, ...] = ()
     rettifica: str | None = None   # percorso di legge di una rettifica stampata nella colonna opposta (`tavola.RETTIFICHE`)
 
@@ -104,7 +105,8 @@ def _prompt_dettaglio() -> str:
 # Un fondo e' un contro-conto solo se dice di che cosa: ammortamento, svalutazione, deprezzamento, rettifica, o un fondo
 # sui crediti (il «fondo rischi su crediti» tassato e' la svalutazione crediti). «Fondi pensione», il fondo TFR, un
 # fondo rischi e oneri sono debiti o fondi del passivo, mai una rettifica dell'attivo (revisione Task 11).
-_TESTA_FONDO = r"(?:\bF(?:ONDO|ONDI|DO|DI)\b|\bF\s*[./]\s*(?:D[OI]\b|(?=AMM|SVAL)))"
+# «F,DO» e «F..DO» sono grafie reali dei gestionali come «F.DO» (giro4 di dicembre).
+_TESTA_FONDO = r"(?:\bF(?:ONDO|ONDI|DO|DI)\b|\bF\s*[.,/]+\s*(?:D[OI]\b|(?=AMM|SVAL)))"
 _FONDO = re.compile(rf"AMMORT|SVALUT|DEPREZZ|RETTIFIC|{_TESTA_FONDO}.*(?:\bAMM|SVAL|CREDIT)", re.I)
 _NETTO_IN_DIMINUZIONE = re.compile(r"PERDIT|AZION\w*\s+PROPRI|RISERV\w*\s+NEGATIV", re.I)
 
@@ -153,6 +155,33 @@ def _da_percorso(f: Foglia) -> Classe | None:
         return None
     dettaglio = campo if campo != macro else None
     return Classe(macro, dettaglio, "legale")
+
+
+# Il risultato di un esercizio precedente non ancora destinato, come lo stampa un elenco di conti («DIFFERENZA DA
+# ESERCIZIO PRECEDENTE», «Utile esercizi precedenti», «Perdite esercizio precedente»): e' patrimonio netto, utili
+# (perdite) portati a nuovo, sul lato che dice la colonna - in diminuzione del netto se stampato fra le attivita'.
+# Senza questa regola la riga dall'attivo non aveva nell'enum il codice del netto in diminuzione (il nome non dice
+# «perdita») e restava senza classe: massa non classificata, lettura non adottata (giro di dicembre 2026).
+_RISULTATO_PRECEDENTE = re.compile(
+    r"\b(?:DIFFERENZ[AE]|UTIL[EI]|PERDIT[AE]|RISULTAT[OI]|AVANZO|DISAVANZO)\b.*\bESERC\w*\.?\s+PRECEDENT")
+
+
+def _da_regola(f: Foglia) -> Classe | None:
+    """La classe che il nome decide senza modello: il risultato di un esercizio precedente nello SP (sp12g), dal
+    passivo come conto del netto, dall'attivo come netto in diminuzione. Il lato resta quello della colonna.
+    Una variazione del fondo ammortamento che non nomina il cespite, dal passivo, e' un fondo delle immobilizzazioni:
+    la categoria la sceglie poi `componi` (la piu' grande, decisione del proprietario 2026-12-22)."""
+    if (f.sezione == "SP" and _lato_colonna(f) == "R" and "sp03.F" in tavola.rettifiche_ammesse("R")
+            and variazione_fondo_senza_famiglia(f.etichetta or "")):
+        return _classe("sp03.F", "regola")
+    if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search((f.etichetta or "").upper()):
+        return None
+    lato = _lato_colonna(f)
+    if lato == "R" and "sp12" in _ammesse(f):
+        return Classe("sp12", "sp12g", "regola")
+    if lato == "L" and "sp12g.N" in tavola.rettifiche_ammesse("L"):
+        return _classe("sp12g.N", "regola")
+    return None
 
 
 def _schema(enum_per_id: dict[str, list[str]]) -> dict:
@@ -267,7 +296,7 @@ def classifica_macro(foglie: list[Foglia], *, chiama_json=None, cache: dict | No
     classi: dict[str, Classe] = {}
     da_chiedere: dict[tuple, list[Foglia]] = {}
     for f in foglie:
-        legale = _da_percorso(f)
+        legale = _da_percorso(f) or _da_regola(f)
         if legale:
             classi[f.id] = legale
             continue
@@ -323,12 +352,12 @@ def _variante(n: int, blocco: list[Foglia], ancora: Ancora | None, somma: Decima
 def rivota(foglie: list[Foglia], classi: dict[str, Classe], *, voti: int = 3, chiama_json=None,
            ancora: Ancora | None = None, somma: Decimal | None = None,
            cache: dict | None = None) -> dict[str, Classe]:
-    """Rivota le sole foglie date (mai una classe «legale»); ritorna copie, non muta `classi`. Ogni voto presenta
+    """Rivota le sole foglie date (mai una classe «legale» o «regola»); ritorna copie, non muta `classi`. Ogni voto presenta
     il blocco in modo diverso (`_variante`). `ancora`/`somma` danno al secondo voto il totale stampato e la somma
     di oggi; `cache`, se data, e' aggiornata con l'esito."""
     chiama_json = chiama_json or _chiama_default()
     nuove = {i: replace(c) for i, c in classi.items()}
-    foglie = [f for f in foglie if not (classi.get(f.id) and classi[f.id].fonte == "legale")]
+    foglie = [f for f in foglie if not (classi.get(f.id) and classi[f.id].fonte in ("legale", "regola"))]
     if not foglie:
         return nuove
     chiamate, indice = [], []

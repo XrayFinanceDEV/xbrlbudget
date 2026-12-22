@@ -9,8 +9,8 @@ import re
 from decimal import Decimal
 from typing import Dict, List, Tuple
 from importers.situazione_contabile.regole import (
-    _ATTIVO_KEYS, _CE_SUBFIELD_PARENT, _DEBT_FIELD, _PASSIVO_KEYS, _classify_ce_costi, _classify_ce_ricavi,
-    _kw_any, _natura_unanime,
+    _ATTIVO_KEYS, _CE_SUBFIELD_PARENT, _DEBT_FIELD, _PASSIVO_KEYS, _classify_ce_costi, _classify_ce_ricavi, _credit_type,
+    _kw_any, _natura_unanime, _variazione_fondo_senza_famiglia,
 )
 from importers.situazione_contabile.best_effort import (
     ReconstructedRow, _be_amount, _be_collect_side_facts, _be_collect_side_legacy,
@@ -29,6 +29,25 @@ from importers.situazione_contabile.classificatori import (
 
 # il nome di prima: i filtri e i test sui log non cambiano
 logger = logging.getLogger("importers.situazione_contabile_parser")
+
+
+def _prenota_risultato_precedente(bs: Dict[str, Decimal], importo: Decimal) -> None:
+    """Il risultato di un esercizio precedente va in sp12 e nel suo dettaglio sp12g. Le riserve lette fin qui stanno
+    sul solo aggregato: scrivere sp12g accanto a loro lascia una famiglia a dettaglio parziale, che la chiusura dei
+    residui chiude nel secchio convenzionale (sp12e) se l'aggregato resta positivo, ma non se il risultato precedente
+    lo porta sotto zero (gerarchia incoerente, «da rivedere», su un bilancio che quadra). Le riserve non dettagliate
+    vanno quindi nel secchio convenzionale prima, con la stessa regola della chiusura dei residui: con l'aggregato
+    positivo il risultato non cambia, con quello negativo la famiglia resta coerente."""
+    from importers.iv_cee_hierarchy import detail_fields, residual_bucket
+
+    zero = Decimal('0')
+    dettagli = detail_fields('sp12_riserve')
+    sospese = bs.get('sp12', zero) - sum((bs.get(k, zero) for k in dettagli), zero)
+    if sospese > zero:
+        secchio = residual_bucket('sp12_riserve', Decimal('1'))
+        bs[secchio] = bs.get(secchio, zero) + sospese
+    bs['sp12'] = bs.get('sp12', zero) + importo
+    bs['sp12g_utili_perdite_portati'] = bs.get('sp12g_utili_perdite_portati', zero) + importo
 
 
 def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal], Dict[str, Decimal]]:
@@ -291,6 +310,10 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
 
     def cl_att(d, _cl=classify_attivo):
         field, specific = _cl(d)
+        if field == 'sp06' and _credit_type(d) == 'f' and 'ENTRO' not in d:
+            # Imposte anticipate senza scadenza stampata nel conto: oltre 12 mesi, sp07f (regola
+            # D14 del proprietario, estesa a ogni lettore il 2026-12-22, come il lettore).
+            return 'sp07f', True
         if field in ('sp02', 'sp03', 'sp04') or not fondi_di:
             return field, specific
         nd = _descrizione_di_conto(d)
@@ -301,6 +324,10 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
 
     # --- Attivo (gross assets; fondi netted from passivo side) ---
     for field, amt in _be_reclassify(attivo, cl_att):
+        if field == 'sp07f':
+            add(bs, 'sp07', amt)
+            add(bs, 'sp07f_imposte_anticipate_lungo', amt)
+            continue
         add(bs, field, amt)
 
     # --- Passivo (equity / debts / contra-asset funds) ---
@@ -313,7 +340,17 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
     # reduce iv_total by it below so the IV-CEE NET total matches the netted sums (plug ~ 0).
     # No-op when fondi sit on the asset side (e.g. AITEC) → netted_contra stays 0.
     netted_contra = Z
-    for tag, amt in _be_reclassify(passivo, cl_pas):
+    def cl_pas_variazioni(d):
+        # Una variazione del fondo ammortamento che non nomina il cespite va sulla categoria di
+        # immobilizzazioni piu' grande dello stesso foglio (decisione del proprietario 2026-12-22):
+        # qui i lordi sono gia' sommati e i fondi non ancora nettati.
+        tag, specific = cl_pas(d)
+        if _variazione_fondo_senza_famiglia(d):
+            tag = 'depr_sp02' if bs.get('sp02', Z) > bs.get('sp03', Z) else 'depr_sp03'
+            specific = True
+        return tag, specific
+
+    for tag, amt in _be_reclassify(passivo, cl_pas_variazioni):
         if tag in ('depr_sp02', 'depr_sp03', 'depr_sp04'):
             add(bs, tag.replace('depr_', ''), -amt)        # net fondi off the asset
             netted_contra += amt
@@ -447,8 +484,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
         prior_footer -= _hier_prior_result(below, -1e9, split)
         prior_caption_senza_importo |= _hier_prior_caption_senza_importo(below)
     if prior_footer:
-        add(bs, 'sp12', prior_footer)
-        add(bs, 'sp12g_utili_perdite_portati', prior_footer)
+        _prenota_risultato_precedente(bs, prior_footer)
         bs['_prior_result_footer'] = prior_footer
         logger.info(f"contrapposte: risultato esercizi precedenti {prior_footer} "
                     "sotto i totali -> sp12g, tolto dalla differenza dei totali")
@@ -483,8 +519,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
             and ce_control_result is not None
             and abs(total_gap - ce_control_result) > Decimal('0.05')):
         ricostruito = total_gap - ce_control_result
-        add(bs, 'sp12', ricostruito)
-        add(bs, 'sp12g_utili_perdite_portati', ricostruito)
+        _prenota_risultato_precedente(bs, ricostruito)
         bs['_prior_result_footer'] = ricostruito
         bs['_prior_result_ricostruito'] = ricostruito
         prior_footer = ricostruito
@@ -530,13 +565,11 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
                                and (ce_control_result is None
                                     or abs(b - ce_control_result) > Decimal('0.05'))})
 
-    # A fondo ammortamento can never exceed its own gross asset, so a negative net
-    # immobilizzazione is always a misclassification (fondo netted off the wrong /
-    # a missing gross asset — budget_365/435). Clamp at 0: a negative asset is never
-    # a valid IV-CEE value; the residual then surfaces honestly in the plug below.
-    for _immk in ('sp02', 'sp03', 'sp04'):
-        if bs.get(_immk, Z) < Z:
-            bs[_immk] = Z
+    # Un'immobilizzazione netta negativa (il fondo supera il cespite stampato) resta
+    # negativa com'e' stampata: decisione del proprietario 2026-12-22. Prima si azzerava
+    # e l'eccedenza riemergeva come sbilancio; ora la dichiara l'avviso
+    # «IMMOBILIZZAZIONI NEGATIVE» (verdetti.avvisi_immobilizzazioni_negative), e l'utente
+    # la corregge in Rettifiche se e' un fondo attribuito al cespite sbagliato.
 
     # Trial-balance pareggio total; the IV-CEE total removes the perdita that is
     # parked on the attivo side as a balancing item.
@@ -559,8 +592,7 @@ def extract_contrapposte_best_effort(file_path: str) -> Tuple[Dict[str, Decimal]
             chiude = [b for b in prior_candidates if abs(res_p - b) <= Decimal('0.05')]
             if chiude:
                 b = chiude[0]
-                add(bs, 'sp12', b)
-                add(bs, 'sp12g_utili_perdite_portati', b)
+                _prenota_risultato_precedente(bs, b)
                 bs['_prior_result_booked'] = b
                 pas_sum += b
                 res_p = iv_total - pas_sum

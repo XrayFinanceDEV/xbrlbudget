@@ -136,12 +136,14 @@ def test_il_documento_di_base_si_adotta_come_schema_con_dettaglio(tmp_path):
     assert esito["parser"] == "schema_legge_con_dettaglio"
 
 
-def test_a_imposte_anticipate_a_parte_entrano_nei_crediti_a_breve(tmp_path):
+def test_a_imposte_anticipate_a_parte_entrano_nei_crediti_oltre(tmp_path):
+    # regola D14 del proprietario, estesa a ogni lettore il 2026-12-22: senza scadenza stampata, oltre 12 mesi
     f = _pdf(tmp_path / "a.pdf", imposte_a_parte=True)
     bs, ce, conti = extract_ivcee_didascalie(f)
     assert bs is not None, "i crediti non chiudono: la riga a parte non e' sommata"
-    assert bs["sp06_crediti_breve"] == D("500.00")
-    assert bs["sp07_crediti_lungo"] == D("0")
+    assert bs["sp06_crediti_breve"] == D("450.00")
+    assert bs["sp07_crediti_lungo"] == D("50.00")
+    assert bs["sp07f_imposte_anticipate_lungo"] == D("50.00")
     esito = DET.tentativo(f)
     assert esito["adottato"] is True
 

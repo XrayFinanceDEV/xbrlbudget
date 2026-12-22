@@ -162,6 +162,23 @@ def _somma_macro(c: Composizione, chiave: str) -> Decimal:
     return (c.bs if chiave.startswith("sp") else c.ce).get(pieno, _ZERO) if pieno else _ZERO
 
 
+def passivo_col_risultato(anc: list, diag: dict | None = None) -> list:
+    """Il totale passivo stampato SENZA il risultato d'esercizio, che il documento stampa sotto di lui («Stato
+    patrimoniale passivo totale 300,00 / Risultato d'esercizio 50,00» contro un attivo di 350,00): il passivo
+    composto contiene sp13, quindi l'ancora vale passivo stampato + risultato stampato. Lo decide l'aritmetica dei
+    tre totali stampati, al centesimo: passivo + risultato = attivo, e passivo diverso dall'attivo. Dichiarato."""
+    per_chiave = {a.chiave: a for a in anc}
+    att, pas, ris = (per_chiave.get(k) for k in ("attivo", "passivo", "utile"))
+    if att is None or pas is None or ris is None or not ris.importo:
+        return anc
+    if pas.importo == att.importo or pas.importo + ris.importo != att.importo:
+        return anc
+    if diag is not None:
+        diag.setdefault("passivo_stampato_senza_risultato", []).append(
+            {"passivo": str(pas.importo), "risultato": str(ris.importo), "attivo": str(att.importo)})
+    return [replace(a, importo=a.importo + ris.importo) if a is pas else a for a in anc]
+
+
 def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
     doc = _leggi(file_path, contesto_mineru)
     if not doc.righe:
@@ -173,9 +190,9 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
     chiama, conto = _contatore(base, diag)
 
     foglie_c = foglie_contabili(doc, corrente)
-    anc_c = ancore(doc, corrente)
+    anc_c = passivo_col_risultato(ancore(doc, corrente), diag)
     foglie_p = foglie_contabili(doc, precedente) if precedente is not None else []
-    anc_p = ancore(doc, precedente) if precedente is not None else []
+    anc_p = passivo_col_risultato(ancore(doc, precedente)) if precedente is not None else []
     ids_c = {f.id for f in foglie_c}
     tutte = foglie_c + [f for f in foglie_p if f.id not in ids_c]   # un solo giro per le due colonne
     diag.update(foglie=len(foglie_c), ancore=len(anc_c), voti=0, foglie_rivotate=0)
@@ -265,7 +282,7 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
         scarti={k: str(v) for k, v in comp.scarti.items()}, sbilancio=str(comp.sbilancio),
         chiusure=[{**x, "importo": str(x["importo"])} for x in comp.chiusure], scelte=list(comp.scelte),
         sp13_da=comp.sp13_da, senza_colonna=list(senza_colonna(doc, corrente)), rettifiche=str(comp.rettifiche),
-        immobilizzazioni_negative_tagliate=list(comp.tagliate),
+        immobilizzazioni_negative=list(comp.negative),
         immobilizzazioni_solo_totale=list(comp.solo_totale))
     out["diagnostica"] = diag
     return out

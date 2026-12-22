@@ -927,6 +927,42 @@ def test_colonna_di_segni_allineati_vale_anche_lontano_dall_importo(tmp_path):
         Decimal("-2500.00"), Decimal("-8500.00"), Decimal("-100.00")]
 
 
+def _pagina_con_trattini(righe, y0=220):
+    voci = _riempi(140, colonne=(560,), n=4)
+    for k, (e, v, x) in enumerate(righe):
+        y = y0 + k * 14
+        voci.append((50, y, e))
+        if x:
+            voci.append((x, y, "-"))
+        voci.append((560, y, v))
+    return voci
+
+
+def test_su_un_altra_pagina_bastano_due_trattini_allineati(tmp_path):
+    # giro di dicembre 2026 (meno-staccato-dall-importo): pagina 1 ha la sua colonna di segni (tre trattini); sulla
+    # pagina 2, spostata di qualche punto, i trattini allineati sono due (i soli due risultati negativi): segni anche li'
+    pagina1 = _pagina_con_trattini([("Costo storico A", "60.000,00", None), ("Costo storico B", "40.000,00", None),
+                                    ("Fondo uno", "2.500,00", 330.0), ("Fondo due", "8.500,00", 330.6),
+                                    ("Fondo tre", "100,00", 329.5), ("Totale netto", "88.900,00", None)])
+    pagina2 = _pagina_con_trattini([("Capitale sociale", "90.000,00", None), ("Riserva legale", "10.000,00", None),
+                                    ("Perdite portate", "3.000,00", 323.0), ("Perdita del periodo", "1.000,00", 323.4),
+                                    ("Totale netto", "96.000,00", None)])
+    doc = _leggi(tmp_path, [pagina1, pagina2])
+    assert [_riga(doc, f).celle[0].valore for f in ("Perdite portate", "Perdita del periodo")] == [
+        Decimal("-3000.00"), Decimal("-1000.00")]
+    assert not _riga(doc, "Perdite portate").etichetta.endswith("-")
+
+
+def test_due_trattini_allineati_senza_una_colonna_di_segni_altrove_restano_separatori(tmp_path):
+    pagina = _pagina_con_trattini([("Capitale sociale", "90.000,00", None), ("Riserva legale", "10.000,00", None),
+                                   ("Fondo uno", "3.000,00", 323.0), ("Fondo due", "1.000,00", 323.4),
+                                   ("Totale", "96.000,00", None)])
+    doc = _leggi(tmp_path, [pagina])
+    assert [_riga(doc, f).celle[0].valore for f in ("Fondo uno", "Fondo due")] == [
+        Decimal("3000.00"), Decimal("1000.00")]
+    assert not doc.profilo.negativi
+
+
 def test_trattino_in_un_documento_con_i_negativi_di_sempre_non_e_un_segno(tmp_path):
     # i costi sono «-2.350» attaccati; il trattino a un soffio da un'altra cella non gira il segno (+300)
     voci = _riempi(140, colonne=(560,), n=4)
@@ -1085,3 +1121,23 @@ def test_importo_solo_spostato_entra_nell_unica_colonna_vicina(tmp_path):
     assert [c.valore for c in riga.celle.values()] == [9876]
     # una riga di titolo con la data non prende l'anno come importo
     assert all(c.valore != 2025 for r in doc.righe for c in r.celle.values())
+
+
+def test_importo_attaccato_al_filetto_resta_una_cella(tmp_path):
+    # «1.234,56-|»: il meno in coda tocca il filetto della tabella e il text layer ne fa una parola sola; l'importo e'
+    # comunque una cella della sua colonna, col suo segno (giro 2 di dicembre, lotto C)
+    coda = fitz.get_text_length("-|", fontsize=_CORPO)
+    voci = _riempi(140) + [(50, 240, "Voce col filetto"), _a_destra(480 + coda, 240, "1.234,56-|"),
+                           _a_destra(560, 240, "|12,30")]
+    doc = _leggi(tmp_path, [voci])
+    riga = _riga(doc, "Voce col filetto")
+    assert {k: c.valore for k, c in riga.celle.items()} == {0: Decimal("-1234.56"), 1: Decimal("12.30")}
+    assert "|" not in riga.etichetta
+
+
+def test_codice_col_filetto_non_e_un_importo(tmp_path):
+    # «|1» e' il codice di un sottoconto, non un importo da staccare dal filetto
+    voci = _riempi(140) + [(50, 240, "|1"), (70, 240, "Sottoconto uno"), (480, 240, "50,00")]
+    doc = _leggi(tmp_path, [voci])
+    riga = _riga(doc, "Sottoconto uno")
+    assert {k: c.valore for k, c in riga.celle.items()} == {0: Decimal("50.00")}

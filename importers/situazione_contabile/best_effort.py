@@ -549,27 +549,48 @@ def _be_adotta_orfani(rows: List[Tuple[str, str, Decimal]]) -> List[Tuple[str, s
     di quel mastro (budget_1478: «1201036 Carta prepagata» 112,49 sotto «360 Debiti verso
     banche» 5.128,88 = 5.016,39 + 112,49). Il prefisso del codice non decide la parentela:
     decide il totale stampato. Il codice dell'orfano si riscrive sotto quello del mastro, cosi'
-    la gerarchia per prefisso di _be_reclassify lo vede figlio e non lo conta due volte."""
+    la gerarchia per prefisso di _be_reclassify lo vede figlio e non lo conta due volte.
+
+    I figli del mastro sono anche quelli stampati DOPO l'orfano, fino alla radice successiva:
+    un «Erario c/IVA» col codice dei debiti tributari a meta' dei crediti e una banca fra i
+    finanziamenti spiegano il mastro solo coi conti che li seguono. E un orfano che vale
+    al centesimo il conto subito sopra, senza figli e dentro un mastro che i suoi conti gia'
+    spiegano, e' il partitario di quel conto («5101015 Fatture da ricevere 20,00» /
+    «880077 <fornitore> 20,00»): si riscrive sotto quel conto, che lo contiene gia'."""
     codici = [c for c, _, _ in rows]
+    tol = Decimal("0.005")
 
     def discende(o, c):
         return o != c and len(o) > len(c) and o.startswith(c)
 
+    def radice(x):
+        return not any(discende(x, o) for o in codici)
+
+    def orfano(x):
+        return not any(discende(x, o) or discende(o, x) for o in codici)
+
     out = list(rows)
     for i, (c, d, a) in enumerate(rows):
-        if any(discende(c, o) or discende(o, c) for o in codici):
+        if not orfano(c):
             continue
         for j in range(i - 1, -1, -1):
             r, _rd, ra = rows[j]
-            if any(discende(r, o) for o in codici):
+            if not radice(r):
                 continue                      # non e' una radice: si risale
-            figli = [x for x in rows[j + 1:i] if discende(x[0], r)]
+            fine = next((k for k in range(i + 1, len(rows))
+                         if radice(rows[k][0]) and not orfano(rows[k][0])), len(rows))
+            figli = [x for x in rows[j + 1:fine] if discende(x[0], r)]
             if not figli:
                 break
             diretti = [x for x in figli if not any(discende(x[0], y[0]) for y in figli)]
             somma = sum((x[2] for x in diretti), Decimal(0))
-            if abs(somma - ra) > Decimal("0.005") and abs(somma + a - ra) <= Decimal("0.005"):
+            if abs(somma - ra) > tol and abs(somma + a - ra) <= tol:
                 out[i] = (r + "~" + c, d, a)
+            elif abs(somma - ra) <= tol and i - 1 > j:
+                p, _pd, pa = rows[i - 1]
+                if (discende(p, r) and abs(pa - a) <= tol and a
+                        and not any(discende(o, p) for o in codici)):
+                    out[i] = (p + "~" + c, d, a)
             break
     return out
 

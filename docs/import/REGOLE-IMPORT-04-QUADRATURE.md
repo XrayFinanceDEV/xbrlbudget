@@ -593,6 +593,14 @@ attivo contro passivo: su `sp16g` (manca passivo) o `sp06g` (manca attivo). Ogni
 non è questo. **Oltre 1 €** nulla si muove: lo scarto si misura, le ancore che non tornano restano in
 `blocchi` e il cancello comune (`deterministico.esito`) decide l'adozione.
 
+**Il totale passivo stampato senza il risultato** (`percorso.passivo_col_risultato`, giro di dicembre 2026): una
+situazione contrapposta che stampa «Stato patrimoniale passivo totale» e sotto di lui il «Risultato d'esercizio» ha un
+passivo stampato che non contiene `sp13`, mentre il passivo composto sì. Quando i tre totali stampati lo dicono al
+centesimo — passivo + risultato = attivo, e passivo diverso dall'attivo — l'ancora del passivo vale passivo +
+risultato, ed è dichiarato in `diagnostica["passivo_stampato_senza_risultato"]`. È la stessa convenzione di stampa
+che il percorso del modello ripiega con `verifica._fold_utile_in_passivo`; senza, il blocco `passivo` valeva
+esattamente l'utile e il documento, letto al centesimo, non si adottava.
+
 **La massa non classificata si dichiara**, non si copre: `_unclassified_mass` è il valore assoluto delle foglie
 senza macro, sempre presente anche a zero (a valle una chiave assente vale zero). Il cancello respinge un
 documento con troppa massa non classificata.

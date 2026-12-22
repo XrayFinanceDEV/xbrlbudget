@@ -41,16 +41,27 @@ def _righe_non_orizzontali(pagina: "fitz.Page") -> list["fitz.Rect"]:
     return out
 
 
+_SOVRASTAMPA = 1.0    # pt: due copie della stessa parola piu' vicine di cosi' sono una parola sola
+
+
 def parole_pagina(pagina: "fitz.Page") -> list[Parola]:
     """Parole della pagina; con la pagina ruotata le coordinate sono portate nel riferimento visualizzato. Le parole
     scritte in verticale a schermo (timbri, note a margine) non sono parole del prospetto e si tolgono."""
     risultato = []
     verticali = _righe_non_orizzontali(pagina)
+    gia_viste: dict[str, list[fitz.Rect]] = {}
     for w in pagina.get_text("words", sort=True):
         rett = fitz.Rect(w[:4])
         centro = fitz.Point((rett.x0 + rett.x1) / 2, (rett.y0 + rett.y1) / 2)
         if any(centro in v for v in verticali):
             continue
+        # il grassetto finto: la stessa parola disegnata due volte, spostata di qualche decimo di punto (giro di
+        # dicembre 2026). La seconda copia non e' testo: raddoppiava le celle e faceva vedere colonne fantasma
+        simili = gia_viste.setdefault(w[4], [])
+        if any(max(abs(rett.x0 - r.x0), abs(rett.y0 - r.y0), abs(rett.x1 - r.x1), abs(rett.y1 - r.y1))
+               < _SOVRASTAMPA for r in simili):
+            continue
+        simili.append(fitz.Rect(rett))
         if pagina.rotation:
             rett = rett * pagina.rotation_matrix
         risultato.append(Parola(rett.x0, rett.y0, rett.x1, rett.y1, w[4]))

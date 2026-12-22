@@ -138,6 +138,14 @@ schemi di legge, letto dal modello come uno schema (budget_1776 importato con mi
 sbilancio), o fra i non riconosciuti e rifiutato (budget_1562). Sui 327 PDF del corpus di allora
 il segnale cambiava la rotta di tre documenti.
 
+Il lato del saldo vale anche come colonna **«SEGNO» con D/A accanto all'importo** (`segno_da`: almeno 30 importi
+seguiti da D o A, con la parola «segno» nel testo), e i codici conto contano anche i **puntati a segmenti corti**
+(`dotted_corto`: «7.1.3.20», «9.4.100.15» a inizio riga; non conta un puntato i cui segmenti dopo il primo sono tutti
+di tre cifre, che è un importo con le migliaia). Giro di dicembre 2026: un bilancio di verifica di centinaia di conti, codici
+a segmenti corti e colonna SEGNO, senza totali stampati, finiva «non riconosciuto» perché la regex dei puntati vuole
+segmenti di 2-3 cifre e la parola «dare/avere» non c'era. Sui 133 PDF di dicembre la regola cambia la rotta di quel
+solo documento; senza totali stampati la sua lettura resta non verificata, mai data per buona.
+
 **Deroga "B batte C"**: se c'è lo scheletro di legge **e** almeno 2 subtotali di voce, **e**
 mancano i tre marcatori C forti (niente pareggio, niente verifica, niente contrapposte: entra cioè
 per `is_sc` o per `verifica_per_conti`) → il file torna in **B / IVCEE**. Serve a proteggere i

@@ -1237,3 +1237,62 @@ def test_verso_dal_totale_stampato_del_blocco_su_colonna_unica(tmp_path):
     assert {foglie[e].verso_ce for e in ("Materie prime", "Servizi vari", "Personale")} == {"costo"}
     assert {foglie[e].verso_ce for e in ("Vendite prodotti", "Fitti attivi", "Acqua")} == {"ricavo"}
     assert foglie["Acqua"].importo == Decimal("40.00")
+
+
+# --- dicembre 2026, giro 2 (lotto C) -----------------------------------------------------------------------------------
+
+def _due_colonne(valori_a, valori_b):
+    voci = [(50, 100, "STATO PATRIMONIALE")]
+    for k, (a, b) in enumerate(zip(valori_a, valori_b)):
+        y = 140 + k * 14
+        voci.append((50, y, f"Voce {k + 1}"))
+        voci += [(x, y, v) for x, v in ((480, a), (560, b)) if v is not None]
+    return voci
+
+
+_STESSI = ["1.234,56", "500,00", "98.765,43", "12,30", "4.500,00", "777,77"]
+
+
+def test_colonne_che_stampano_gli_stessi_numeri_sono_un_valore(tmp_path):
+    # «Rettifiche · Importazione · Differenza» con la differenza sempre zero: lo stesso numero su ogni riga, quindi un
+    # valore solo e nessun esercizio precedente
+    doc = _doc(tmp_path, _due_colonne(_STESSI, _STESSI))
+    assert colonne_utili(doc) == (0, None)
+
+
+def test_colonne_quasi_uguali_restano_non_determinate(tmp_path):
+    import pytest
+    from importers.lettore.foglie import ColonnaNonDeterminata
+
+    diversi = _STESSI[:3] + ["13,30"] + _STESSI[4:]
+    with pytest.raises(ColonnaNonDeterminata):
+        colonne_utili(_doc(tmp_path, _due_colonne(_STESSI, diversi), "d.pdf"))
+    # un importo in una sola delle due colonne: puo' essere un esercizio che non l'aveva, non si sceglie
+    with pytest.raises(ColonnaNonDeterminata):
+        colonne_utili(_doc(tmp_path, _due_colonne(_STESSI, _STESSI[:5] + [None]), "s.pdf"))
+
+
+def test_saldo_dare_e_saldo_avere_letti_come_un_saldo(tmp_path):
+    # «SALDO DARE · SALDO AVERE»: ogni conto in una delle due colonne secondo il suo lato; le foglie e i totali generali
+    # col segno normale del loro lato, il passivo come l'attivo
+    from tests.lettore.test_righe import _a_destra
+
+    voci = [(50, 100, "STATO PATRIMONIALE"), (30, 120, "CONTO"), (70, 120, "DESCRIZIONE"),
+            _a_destra(480, 120, "SALDO DARE"), _a_destra(560, 120, "SALDO AVERE")]
+    conti = [("Impianti", "800,00", None), ("Crediti verso clienti", "150,00", None), ("Banca", "50,00", None),
+             ("TOTALE ATTIVITA'", "1.000,00", None), ("Capitale sociale", None, "600,00"),
+             ("Debiti verso fornitori", None, "250,00"), ("Debiti tributari", None, "100,00"),
+             ("TOTALE PASSIVITA'", None, "950,00"), ("UTILE DI ESERCIZIO", None, "50,00"),
+             ("TOTALE A PAREGGIO", "1.000,00", "1.000,00")]
+    for k, (nome, dare, avere) in enumerate(conti):
+        y = 140 + k * 14
+        voci.append((50, y, nome))
+        voci += [(x, y, v) for x, v in ((480, dare), (560, avere)) if v is not None]
+    doc = _doc(tmp_path, voci)
+    assert colonne_utili(doc) == (0, None)
+    foglie = _per_etichetta(foglie_contabili(doc, 0))
+    assert (foglie["Banca"].lato_sp, foglie["Banca"].importo) == ("A", Decimal("50.00"))
+    assert (foglie["Debiti verso fornitori"].lato_sp, foglie["Debiti verso fornitori"].importo) == \
+        ("P", Decimal("250.00"))
+    generali = {a.chiave: a.importo for a in ancore(doc, 0) if a.chiave in ("attivo", "passivo")}
+    assert generali == {"attivo": Decimal("1000.00"), "passivo": Decimal("950.00")}

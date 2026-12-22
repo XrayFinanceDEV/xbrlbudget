@@ -1121,3 +1121,23 @@ def test_importo_solo_spostato_entra_nell_unica_colonna_vicina(tmp_path):
     assert [c.valore for c in riga.celle.values()] == [9876]
     # una riga di titolo con la data non prende l'anno come importo
     assert all(c.valore != 2025 for r in doc.righe for c in r.celle.values())
+
+
+def test_importo_attaccato_al_filetto_resta_una_cella(tmp_path):
+    # «1.234,56-|»: il meno in coda tocca il filetto della tabella e il text layer ne fa una parola sola; l'importo e'
+    # comunque una cella della sua colonna, col suo segno (giro 2 di dicembre, lotto C)
+    coda = fitz.get_text_length("-|", fontsize=_CORPO)
+    voci = _riempi(140) + [(50, 240, "Voce col filetto"), _a_destra(480 + coda, 240, "1.234,56-|"),
+                           _a_destra(560, 240, "|12,30")]
+    doc = _leggi(tmp_path, [voci])
+    riga = _riga(doc, "Voce col filetto")
+    assert {k: c.valore for k, c in riga.celle.items()} == {0: Decimal("-1234.56"), 1: Decimal("12.30")}
+    assert "|" not in riga.etichetta
+
+
+def test_codice_col_filetto_non_e_un_importo(tmp_path):
+    # «|1» e' il codice di un sottoconto, non un importo da staccare dal filetto
+    voci = _riempi(140) + [(50, 240, "|1"), (70, 240, "Sottoconto uno"), (480, 240, "50,00")]
+    doc = _leggi(tmp_path, [voci])
+    riga = _riga(doc, "Sottoconto uno")
+    assert {k: c.valore for k, c in riga.celle.items()} == {0: Decimal("50.00")}

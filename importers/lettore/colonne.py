@@ -9,7 +9,7 @@ from __future__ import annotations
 import calendar
 import re
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -38,7 +38,12 @@ _RUOLI_TESTATA = {"dare": "dare", "avere": "avere", "saldo": "saldo"}
 # suo ruolo. Le altre colonne restano valori (i totali dei mastri stanno li', non sui movimenti dare/avere); senza un
 # saldo le parole di lato sono le testate delle contrapposte, e non cambiano nulla.
 _LATO_DI_TESTATA = {"costi": "dare", "attivo": "dare", "ricavi": "avere", "passivo": "avere"}
-_PAROLE_RIGA_TESTATA = PAROLE_TESTATA | _ANALISI | set(_RUOLI_TESTATA) | {"dal", "fino", "infrannuale"}
+# Le abbreviazioni dell'esercizio nelle testate («Es. corr. 2026 Es. prec. 2025», «ESER. 25/25 ESER. 24/24»,
+# dicembre 2026): sono parole di testata come quelle per intero, e senza la riga non si riconosceva e la data sopra la
+# colonna restava non letta.
+_ABBREVIAZIONI_ESERCIZIO = {"es.", "eser.", "eserc.", "corr.", "prec."}
+_PAROLE_RIGA_TESTATA = PAROLE_TESTATA | _ANALISI | set(_RUOLI_TESTATA) | {"dal", "fino", "infrannuale"} \
+    | _ABBREVIAZIONI_ESERCIZIO
 # Le parole che qualificano una colonna di saldi o di sottovoci (dicembre 2026, `colonna-saldo-iniziale-come-corrente`,
 # `colonna-dettaglio-scambiata-per-corrente`): «Saldo iniziale · Dare · Avere · Saldo finale» sono un periodo solo, il
 # saldo d'apertura e due movimenti accanto al saldo di chiusura; «Saldo dare · Saldo avere» sono i due lati dello stesso
@@ -76,6 +81,9 @@ class Colonna:
     # La stessa colonna stampata a un'altra x su altre pagine (`lati.confini_per_pagina`, ruolo "gemella"): le sue
     # celle si leggono come celle della colonna `gemella_di`
     gemella_di: int | None = None
+    # La colonna del «Saldo avere» accanto a quella del «Saldo dare» (`_saldi_affiancati`): le sue celle entrano nella
+    # colonna `saldo_di` col segno rovesciato (`unisci_saldi`), e il saldo e' uno solo, col segno del suo lato
+    saldo_di: int | None = None
 
 
 def colonna_di(x_destra: float, colonne: list[Colonna]) -> Colonna | None:
@@ -104,6 +112,7 @@ def colonne_documento(righe: list[RigaFisica]) -> list[Colonna]:
     for c in colonne:
         c.fine, c.inizio, c.mesi = periodi.get(c.indice, (None, None, None))
     _ruoli(colonne, valori, parole, periodi)
+    _saldi_affiancati(colonne, valori, parole)
     _mastri(colonne, valori)
     _corrente(colonne)
     return colonne
@@ -134,11 +143,13 @@ def _in_colonna(p: Parola) -> bool:
 
 
 def _valori(righe: list[RigaFisica], colonne: list[Colonna]) -> list[list]:
-    """Per ogni riga con importi, nell'ordine del documento: [pagina, y, valori per colonna, forme]."""
+    """Per ogni riga con importi, nell'ordine del documento: [pagina, y, valori per colonna, forme, bordo delle cifre
+    per colonna]."""
     out = []
     for r in sorted(righe, key=lambda r: (r.pagina, r.y)):
         valori: list[Decimal | None] = [None] * len(colonne)
         forme: list[str | None] = [None] * len(colonne)
+        bordi: list[float | None] = [None] * len(colonne)
         doppie: set[int] = set()
         for p in r.parole:
             imp = leggi_importo(p.testo) if _in_colonna(p) else None
@@ -147,12 +158,20 @@ def _valori(righe: list[RigaFisica], colonne: list[Colonna]) -> list[list]:
                 continue
             if valori[c.indice] is not None:
                 doppie.add(c.indice)
-            valori[c.indice], forme[c.indice] = imp.valore, imp.forma
+            valori[c.indice], forme[c.indice], bordi[c.indice] = imp.valore, imp.forma, _bordo_cifre(p)
         for i in doppie:        # due importi nella stessa colonna: la cella non si sa leggere
-            valori[i] = forme[i] = None
+            valori[i] = forme[i] = bordi[i] = None
         if any(v is not None for v in valori):
-            out.append([r.pagina, r.y, valori, forme])
+            out.append([r.pagina, r.y, valori, forme, bordi])
     return out
+
+
+def _bordo_cifre(p: Parola) -> float:
+    """Il bordo destro delle cifre dell'importo: un segno o una lettera stampati dopo («1.234,50-», «(300,00)») lo
+    spostano a destra di un carattere ciascuno, stimato sulla larghezza media dei caratteri della parola."""
+    testo = p.testo.strip()
+    coda = len(testo) - len(re.sub(r"\D+$", "", testo))
+    return p.x1 - coda * (p.x1 - p.x0) / len(testo) if testo else p.x1
 
 
 # --------------------------------------------------------------------------------------
@@ -172,6 +191,29 @@ def _data(testo: str) -> tuple[date, bool] | None:
         return date(2000 + int(m.group(6)), int(m.group(5)), int(m.group(4))), True
     except ValueError:
         return None
+
+
+# «ESER. 25/25», «Es. 24/25»: l'esercizio stampato con le due cifre dell'anno d'inizio e di fine, dopo la parola
+# dell'esercizio. Vale solo li' («12/25» da solo puo' essere un mese) e solo con un anno di fine uguale o successivo
+# a quello d'inizio: l'esercizio che finisce in quell'anno, come un anno nudo (31/12, mesi non stampati).
+_ESERCIZIO_A_DUE_ANNI = re.compile(r"^(\d{2})/(\d{2})$")
+_PAROLE_ESERCIZIO = {"es.", "eser.", "eserc.", "esercizio"}
+
+
+def _data_in(parole: list[Parola], k: int) -> tuple[date, bool] | None:
+    """La data della parola `k` della riga (`_data`), o l'anno di un esercizio a due anni dopo la sua parola
+    («ESER. 25/25» -> 31/12/2025, non stampata per intero)."""
+    d = _data(parole[k].testo)
+    if d is not None or k == 0 or _norm(parole[k - 1].testo) not in _PAROLE_ESERCIZIO:
+        return d
+    m = _ESERCIZIO_A_DUE_ANNI.match(parole[k].testo.strip())
+    if m is None or int(m.group(2)) - int(m.group(1)) not in (0, 1):
+        return None
+    return date(2000 + int(m.group(2)), 12, 31), False
+
+
+def _con_date(r: RigaFisica) -> bool:
+    return any(_data_in(r.parole, k) for k in range(len(r.parole)))
 
 
 def _sopra(parola: Parola, colonne: list[Colonna]) -> Colonna | None:
@@ -200,7 +242,11 @@ def _con_saldo_e_lati(r: RigaFisica) -> bool:
 
 
 def _e_riga_testata(r: RigaFisica) -> bool:
-    """Solo parole di testata, date e anni: «ESERCIZIO ESERCIZIO DIFFERENZA SCOST.», «DARE AVERE SALDO»."""
+    """Solo parole di testata, date e anni: «ESERCIZIO ESERCIZIO DIFFERENZA SCOST.», «DARE AVERE SALDO». Le sole
+    abbreviazioni dell'esercizio non bastano: «es.» da solo e' la coda di una descrizione andata a capo («Debiti … entro
+    / es.»), non una testata."""
+    if all(_norm_testata(p.testo) in _ABBREVIAZIONI_ESERCIZIO for p in r.parole):
+        return False
     return _con_saldo_e_lati(r) or all(_norm_testata(p.testo) in _PAROLE_RIGA_TESTATA or re.fullmatch(r"[\d\-./]+", p.testo.strip())
                for p in r.parole)
 
@@ -224,7 +270,7 @@ def _periodi_riga(r: RigaFisica, colonne: list[Colonna]) -> dict[int, tuple] | N
     trovati: dict[int, list[tuple]] = {}
     k = 0
     while k < len(parole):
-        d = _data(parole[k].testo)
+        d = _data_in(parole, k)
         if d is None:
             k += 1
             continue
@@ -249,17 +295,18 @@ def _testata_con_didascalia(r: RigaFisica, colonne: list[Colonna]) -> bool:
     didascalia a sinistra. Dalla prima data in poi solo date e parole di testata; prima, parole di testata o testo che
     finisce nella zona della didascalia, lontano dalle colonne («Data di stampa: 26/05/2026» sta sopra le colonne, e
     «Pagina 1» dopo la data la esclude)."""
-    prima = next((k for k, p in enumerate(r.parole) if _data(p.testo)), None)
+    prima = next((k for k in range(len(r.parole)) if _data_in(r.parole, k)), None)
     if prima is None or not colonne:
         return False
     # date di periodo («dal …», «al …») accanto a una data nuda: quella nuda e' la data di stampa («Stato
     # Patrimoniale dal 01/01/2026 al 11/09/2026 12/10/2026»)
-    etichettate = [k > 0 and _norm(r.parole[k - 1].testo) in ("al", "dal") for k, p in enumerate(r.parole)
-                   if _data(p.testo)]
+    etichettate = [k > 0 and _norm(r.parole[k - 1].testo) in ("al", "dal") for k in range(len(r.parole))
+                   if _data_in(r.parole, k)]
     if any(etichettate) and not all(etichettate):
         return False
     zona = min(c.x_destra for c in colonne) - _TOL_INTESTAZIONE
-    return (all(_parola_di_testo(p.testo) in _PAROLE_TESTO_TESTATA or _data(p.testo) for p in r.parole[prima:])
+    return (all(_parola_di_testo(r.parole[k].testo) in _PAROLE_TESTO_TESTATA or _data_in(r.parole, k)
+                for k in range(prima, len(r.parole)))
             and all(_parola_di_testo(p.testo) in _PAROLE_TESTO_TESTATA or p.x1 <= zona for p in r.parole[:prima]))
 
 
@@ -275,7 +322,7 @@ def _testata_di_ruoli(r: RigaFisica, colonne: list[Colonna]) -> bool:
     o entrambi i lati, dare e avere: una riga con un solo «Saldo» accanto alla didascalia resta quella di prima (il
     ruolo «saldo» decide il segno delle celle, e senza una qualifica non lo si sposta). Sopra le colonne, solo parole
     di testata."""
-    if not colonne or any(_data(p.testo) for p in r.parole):
+    if not colonne or _con_date(r):
         return False
     zona = min(c.x_destra for c in colonne) - _TOL_INTESTAZIONE
     nomi = {_parola_di_testo(p.testo) for p in r.parole if p.x1 > zona}
@@ -314,7 +361,7 @@ def _intestazioni(righe: list[RigaFisica], colonne: list[Colonna], extra: set[st
         if not (di_prima or _testata_di_ruoli(r, colonne)):
             # «ATTIVITA' CORRENTE PRECEDENTE»: per le sole parole chieste in piu', anche una testata senza date con
             # la didascalia nella sua zona
-            if extra and not any(_data(p.testo) for p in r.parole) \
+            if extra and not _con_date(r) \
                     and all(_norm(p.testo) in _PAROLE_RIGA_TESTATA or p.x1 <= zona for p in r.parole):
                 for p in r.parole:
                     if (n := _norm(p.testo)) in extra and (c := _sopra(p, colonne)) is not None \
@@ -559,6 +606,43 @@ def _ruolo_di_testata(nomi: set[str]) -> str | None:
     return "ignoto" if ruoli else None
 
 
+def _saldi_affiancati(colonne: list[Colonna], valori: list[list], parole: dict[int, set[str]]) -> None:
+    """«CONTO DESCRIZIONE CONTO SALDO DARE SALDO AVERE» (dicembre 2026): il saldo di ogni conto stampato in una di due
+    colonne, secondo il suo lato. Le due colonne sono un periodo solo e un valore solo, il saldo, col segno che la colonna
+    gli da' (la colonna e' la verita' sul lato): la colonna del saldo dare diventa la colonna del saldo, e quella del
+    saldo avere vi entra col segno rovesciato (`saldo_di`, `unisci_saldi`). Vale solo se la testata le dice «Saldo dare»
+    e «Saldo avere», se sono le uniche colonne di dare e di avere, se non c'e' gia' una colonna di valori e se sulla stessa
+    riga stampano due importi solo uguali (il «TOTALE A PAREGGIO», saldo zero) e su meno righe di quelle con un lato
+    solo: il dare e l'avere dei movimenti si stampano insieme, diversi, e il loro saldo non e' stampato."""
+    dare = [c for c in colonne if c.ruolo == "dare"]
+    avere = [c for c in colonne if c.ruolo == "avere"]
+    if len(dare) != 1 or len(avere) != 1 or any(c.ruolo in ("esercizio", "saldo") for c in colonne):
+        return
+    d, a = dare[0], avere[0]
+    if "saldo dare" not in parole.get(d.indice, set()) or "saldo avere" not in parole.get(a.indice, set()):
+        return
+    insieme = [riga[2] for riga in valori if riga[2][d.indice] and riga[2][a.indice]]
+    da_soli = sum(1 for riga in valori if bool(riga[2][d.indice]) != bool(riga[2][a.indice]))
+    if any(v[d.indice] != v[a.indice] for v in insieme) or len(insieme) >= da_soli:
+        return
+    d.ruolo, a.saldo_di = "saldo", d.indice
+
+
+def unisci_saldi(celle: dict, colonne: list[Colonna]) -> dict:
+    """Le celle di una riga con quelle di una colonna di saldo avere (`saldo_di`) portate, col segno rovesciato, nella
+    colonna del saldo; uno zero non toglie nulla all'altra cella."""
+    for c in colonne:
+        if c.saldo_di is None or c.indice not in celle:
+            continue
+        imp = celle.pop(c.indice)
+        altra = celle.get(c.saldo_di)
+        if altra is None or not altra.valore:
+            celle[c.saldo_di] = replace(imp, valore=-imp.valore) if imp.valore else (altra or imp)
+        elif imp.valore:
+            celle[c.saldo_di] = replace(altra, valore=altra.valore - imp.valore)
+    return celle
+
+
 _TOL_PERCENTUALE = Decimal("0.06")      # una percentuale stampata con un decimale, arrotondata
 _QUOTA_PERCENTUALE = 0.8                 # le righe fuori scala o tagliate («999,9») non la smentiscono
 
@@ -576,20 +660,57 @@ def _e_percentuale(valori: list[list], k: int, d: int, base: int) -> bool:
     return giuste >= _QUOTA_PERCENTUALE * len(prove)
 
 
+# Due livelli di rientro nella stessa colonna (i conti e, rientrati, i loro sottoconti) distano almeno tanto; i bordi
+# delle cifre dello stesso livello al piu' `_TOL_LIVELLO`.
+_TOL_LIVELLO = 2.0
+_MIN_STACCO_LIVELLI = 6.0
+
+
 def _e_mastro(valori: list[list], m: int, f: int) -> bool:
     """Ogni importo della colonna m e' la somma degli importi della colonna f che lo seguono, fino al
-    prossimo importo di m; le due colonne non sono mai piene sulla stessa riga."""
+    prossimo importo di m; le due colonne non sono mai piene sulla stessa riga.
+
+    Se la colonna f stampa due livelli rientrati (i conti e, qualche punto a sinistra, i loro sottoconti: «Importo ·
+    Importo Totale» con i partitari, dicembre 2026), la somma si fa su un livello solo, quello che rifa' i mastri: i
+    sottoconti contati coi loro conti la raddoppierebbero. Li' un mastro senza importi sotto (il «Totale attivo» stampato
+    nella colonna dei mastri) e' ammesso, al piu' uno ogni due mastri verificati."""
+    if any(riga[2][m] is not None and riga[2][f] is not None for riga in valori):
+        return False
+    if _somme_di_mastro(valori, m, f, None, vuoti=False):
+        return True
+    livelli = _livelli(valori, f)
+    return len(livelli) >= 2 and any(_somme_di_mastro(valori, m, f, x, vuoti=True) for x in livelli)
+
+
+def _livelli(valori: list[list], f: int) -> list[float]:
+    """I bordi delle cifre dei livelli di rientro della colonna f, ciascuno con almeno `_MIN_IMPORTI_COLONNA` importi
+    e staccato dagli altri di almeno `_MIN_STACCO_LIVELLI` punti; nessuno se la colonna ne ha uno solo."""
+    bordi = sorted(riga[4][f] for riga in valori if riga[2][f] is not None and riga[4][f] is not None)
+    gruppi: list[list[float]] = []
+    for x in bordi:
+        if gruppi and x - gruppi[-1][-1] <= _TOL_LIVELLO:
+            gruppi[-1].append(x)
+        else:
+            gruppi.append([x])
+    tenuti = [statistics.median(g) for g in gruppi if len(g) >= _MIN_IMPORTI_COLONNA]
+    if any(b - a < _MIN_STACCO_LIVELLI for a, b in zip(tenuti, tenuti[1:])):
+        return []
+    return tenuti
+
+
+def _somme_di_mastro(valori: list[list], m: int, f: int, livello: float | None, *, vuoti: bool) -> bool:
     gruppi: list[list] = []
     for riga in valori:
-        vm, vf = riga[2][m], riga[2][f]
-        if vm is not None and vf is not None:
-            return False
+        vm, vf, xf = riga[2][m], riga[2][f], riga[4][f]
         if vm is not None:
             gruppi.append([vm, Decimal("0"), 0])
-        elif vf is not None and gruppi:
+        elif vf is not None and gruppi and (livello is None or (xf is not None and abs(xf - livello) <= _TOL_LIVELLO)):
             gruppi[-1][1] += vf
             gruppi[-1][2] += 1
-    return len(gruppi) >= 2 and all(n > 0 and abs(tot - somma) <= _TOL_SOMMA for tot, somma, n in gruppi)
+    pieni = [g for g in gruppi if g[2] > 0]
+    if len(pieni) < 2 or (len(pieni) < len(gruppi) and not vuoti) or 2 * (len(gruppi) - len(pieni)) > len(pieni):
+        return False
+    return all(abs(tot - somma) <= _TOL_SOMMA for tot, somma, _ in pieni)
 
 
 def _mastri(colonne: list[Colonna], valori: list[list]) -> None:

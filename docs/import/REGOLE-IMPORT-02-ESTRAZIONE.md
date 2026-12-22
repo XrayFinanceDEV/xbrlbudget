@@ -1494,6 +1494,34 @@ esercizi. Ora:
   `ColonnaNonDeterminata` («colonna corrente non determinata: …», in `report["lettore_percorso"]["errore"]`): il
   percorso del modello prosegue come sempre, e il motivo resta dichiarato.
 
+Il documento lo dice anche in modi che il primo giro non leggeva (giro 2 di dicembre 2026, lotto C; `colonne.py`,
+`foglie.py`). Mai una scelta per posizione: ciascuna regola vale solo quando il testo o i numeri la provano.
+- **Abbreviazioni dell'esercizio in testata**: «Es. corr. 2026 Es. prec. 2025» e «ESER. 25/25 ESER. 24/24» sono
+  testate (`_ABBREVIAZIONI_ESERCIZIO`). «AA/AA» vale l'esercizio che finisce nel secondo anno, come un anno nudo, solo
+  subito dopo la parola dell'esercizio e con il secondo anno uguale o successivo al primo (`_data_in`): «12/25» da solo
+  può essere un mese. Una riga di sole abbreviazioni («es.» andato a capo da «entro es.») non è una testata.
+- **Due colonne che stampano gli stessi numeri sono un valore solo** (`foglie._copie`): «Rettifiche · Importazione ·
+  Differenza» con la differenza sempre zero. Su ogni riga con un importo diverso da zero entrambe lo portano, uguale,
+  su almeno quattro righe: qualunque si legga il numero è lo stesso, e nessuna è l'esercizio precedente. Una riga
+  diversa, o un importo in una sola, e restano non determinate.
+- **«Saldo dare» e «Saldo avere» sono un saldo solo** (`colonne._saldi_affiancati`, `unisci_saldi`): quando la testata
+  le dice così, sono le uniche colonne di dare e avere, non c'è un'altra colonna di valori e sulla stessa riga
+  stampano due importi solo uguali (il «TOTALE A PAREGGIO») e su meno righe di quelle con un lato solo, la colonna del
+  saldo dare diventa la colonna del saldo e quella del saldo avere vi entra col segno rovesciato (`Colonna.saldo_di`).
+  Il segno lo dà la colonna, come una lettera D/A: foglie e totali generali arrivano col segno normale del loro lato
+  (`foglie._al_lato`). I dare e avere dei movimenti, stampati insieme e diversi, restano due colonne senza saldo.
+- **Mastri sopra conti con i sottoconti rientrati** (`colonne._e_mastro`, `_livelli`): «Importo · Importo Totale» con i
+  partitari stampati qualche punto a sinistra dei conti, nella stessa colonna. Se la somma di tutta la colonna non rifà
+  i mastri, la si prova su un livello di rientro solo (bordo delle cifre, il meno in coda tolto: `_bordo_cifre`); se un
+  livello li rifà tutti, la colonna di destra è dei mastri e quella dei conti la corrente. Lì un mastro senza importi
+  sotto (il «Totale attivo» stampato fra i mastri) è ammesso, al più uno ogni due verificati.
+- **Un importo attaccato al filetto** («1.234,50-|», «|9.876,40») si stacca dal filetto (`righe._senza_filetti_attaccati`):
+  intero non era un importo, e la cella si perdeva. Solo un importo con decimali o migliaia: «|1» resta il codice di un
+  sottoconto.
+
+Restano non determinate le colonne che il documento davvero non distingue: due colonne di valori senza data, senza
+testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli che non rifanno i conti su nessun livello).
+
 **I passi, nell'ordine.**
 
 1. **Foglie contate una volta e ancore** (`foglie.py`). Una foglia è una riga di prospetto che non è un totale e ha

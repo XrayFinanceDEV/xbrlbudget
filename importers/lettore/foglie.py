@@ -147,7 +147,10 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
         col = per_indice.get(totali, c)
         return col, membri, col.fine or next((per_indice[m].fine for m in membri if per_indice[m].fine), None)
 
-    corrente, membri_c, fine_c = periodo(_colonna_corrente(valori, periodo))
+    scelta = _colonna_corrente(doc, valori, periodo)
+    if scelta is None:          # colonne che stampano gli stessi numeri (`_copie`): un periodo, nessun precedente
+        return valori[0].indice, None
+    corrente, membri_c, fine_c = periodo(scelta)
     altre, visti = [], set(membri_c)
     for c in valori:
         if c.ruolo != "esercizio" or c.indice in visti:
@@ -162,8 +165,31 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
     return corrente.indice, precedente.indice
 
 
-def _colonna_corrente(valori: list[Colonna], periodo) -> Colonna:
-    """La colonna corrente che il documento dice (vedi `colonne_utili`), o `ColonnaNonDeterminata`."""
+_MIN_RIGHE_COPIA = 4
+
+
+def _copie(doc: Documento, colonne: list[Colonna]) -> bool:
+    """Le colonne di valori senza data stampano gli stessi numeri: su ogni riga del prospetto con un importo diverso da
+    zero in una di esse, tutte lo portano e uguale, su almeno `_MIN_RIGHE_COPIA` righe («Rettifiche · Importazione ·
+    Differenza» con la differenza sempre zero, dicembre 2026). E' un valore solo: qualunque delle colonne si legga il
+    numero e' lo stesso, e nessuna e' un esercizio precedente. Basta una riga diversa, o un importo in una sola, e non
+    lo sono: due esercizi non si scelgono."""
+    if len(colonne) < 2:
+        return False
+    uguali = 0
+    for r in doc.righe_del_prospetto():
+        valori = [c.valore if (c := r.celle.get(col.indice)) is not None else None for col in colonne]
+        if not any(valori):
+            continue
+        if any(v is None or v != valori[0] for v in valori):
+            return False
+        uguali += 1
+    return uguali >= _MIN_RIGHE_COPIA
+
+
+def _colonna_corrente(doc: Documento, valori: list[Colonna], periodo) -> Colonna | None:
+    """La colonna corrente che il documento dice (vedi `colonne_utili`), o `ColonnaNonDeterminata`; None se le
+    colonne senza data sono copie l'una dell'altra (`_copie`)."""
     marcata = next((c for c in valori if c.corrente), None)
     if marcata is not None:
         return marcata
@@ -177,6 +203,8 @@ def _colonna_corrente(valori: list[Colonna], periodo) -> Colonna:
     if datate:
         recente = max(f for _, f in datate)
         return next(c for c, f in datate if f == recente)
+    if _copie(doc, [c for c, _ in gruppi.values()]):
+        return None
     raise ColonnaNonDeterminata(
         f"colonna corrente non determinata: {len(gruppi)} colonne di valori senza data "
         f"({', '.join(str(c.indice + 1) for c, _ in gruppi.values())}) e nessuna testata che ne dica il ruolo")
@@ -764,8 +792,11 @@ def _e_saldo(doc: Documento, r: Riga, colonna: int) -> bool:
     if r.lato != "U":
         return False
     ruolo = next((c.ruolo for c in doc.colonne if c.indice == colonna), None)
+    # il saldo avere stampato nella sua colonna accanto al saldo dare (`colonne._saldi_affiancati`): il segno lo da' la
+    # colonna, come una lettera D/A
     segno_stampato = (bool(doc.profilo.negativi & {"meno", "parentesi", "meno-finale", "meno-staccato", "meno-colonna"})
-                      or colonna in doc.profilo.marcatori)
+                      or colonna in doc.profilo.marcatori
+                      or any(c.saldo_di == colonna for c in doc.colonne))
     if not segno_stampato:
         return False
     return ruolo == "saldo" or (ruolo == "esercizio" and _saldo_dai_generali(doc, colonna))
@@ -1261,7 +1292,8 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             macro = next(iter(macro_foglie))
         elif macro_foglie - {macro}:
             continue                    # una foglia sotto il totale si risolve altrove: il totale non e' questa macro
-        v = _importo(doc, t, colonna, per_id, pos[t.id].lato_sp, _verso_ce(t, macro))
+        v = _al_lato(doc, t, c, pos[t.id].lato_sp, _verso_ce(t, macro),
+                     _importo(doc, t, colonna, per_id, pos[t.id].lato_sp, _verso_ce(t, macro)))
         if v is not None:
             if costi_negativi and macro in _MACRO_COSTI and macro not in _MACRO_RICAVI:
                 v = -v          # come le sue foglie (`_costi_col_segno_normale`)
@@ -1276,7 +1308,7 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             continue
         r = ([x for x in lista if x.totale] or lista)[-1]
         lato = "A" if chiave == "attivo" else "P"
-        v = _importo(doc, r, colonna, per_id, lato, None)
+        v = _al_lato(doc, r, col(r), lato, None, _importo(doc, r, colonna, per_id, lato, None))
         if v is not None:
             aggiungi(chiave, v, r.id, tuple(f.id for f in tutte if f.lato_sp == lato))
 
@@ -1296,6 +1328,16 @@ def ancore(doc: Documento, colonna: int) -> list[Ancora]:
             c = col(r)
             aggiungi("utile", v, r.id, _sotto(r, per_id, ids, c, coppie) if r.totale and c is not None else ())
     return out
+
+
+def _al_lato(doc: Documento, r: Riga, col: int | None, lato_sp: str | None, verso: str | None,
+             v: Decimal | None) -> Decimal | None:
+    """Il totale stampato in una colonna di saldi fuori profilo (il saldo avere accanto al saldo dare,
+    `colonne._saldi_affiancati`) col segno normale del suo lato, come le foglie sotto di lui (`_lato_dal_saldo`):
+    senza, il totale del passivo restava negativo e nessuna somma di foglie poteva rifarlo."""
+    if v is None or col is None or not any(c.saldo_di == col for c in doc.colonne) or not _e_saldo(doc, r, col):
+        return v
+    return _lato_dal_saldo(r, lato_sp, verso, v)[2] if (lato_sp or verso) else v
 
 
 def senza_colonna(doc: Documento, colonna: int) -> tuple[str, ...]:

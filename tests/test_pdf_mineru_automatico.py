@@ -127,4 +127,7 @@ def test_mineru_che_non_risponde_si_dichiara_anche_sul_rifiuto(ctx):  # noqa: F8
     r = _carica(client, _pdf(con_testo=False))
     assert r.status_code == 422
     assert r.json()["detail"]["avviso_ocr"].startswith("OCR MINERU NON DISPONIBILE")
+    # nulla e' stato importato: niente rimando a Rettifiche, si invita a ricaricare
+    assert "Rettifiche" not in r.json()["detail"]["avviso_ocr"]
+    assert "Riprova più tardi" in r.json()["detail"]["avviso_ocr"]
     assert r.json()["detail"]["categoria"] == "scansione"

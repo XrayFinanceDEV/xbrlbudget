@@ -775,8 +775,9 @@ export default function InfraannualePage() {
       setMissingRefYear(null);
       await createScenarioAndAdvance(importResult.companyId, importResult.companyName);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : "Errore nell'importazione del bilancio storico";
-      toast.error(msg);
+      const rifiutato = rifiutoDaErrore(error);
+      toast.error(getErrorMessage(error, "Errore nell'importazione del bilancio storico"),
+        rifiutato?.avvisoOcr ? { description: rifiutato.avvisoOcr } : undefined);
     } finally {
       setImportingRef(false);
       setUploadingRefPdf(false);
@@ -1674,6 +1675,7 @@ export default function InfraannualePage() {
                           {rifiuto.suggerimento}
                         </p>
                       )}
+                      {rifiuto.avvisoOcr && <p>{rifiuto.avvisoOcr}</p>}
                     </AlertDescription>
                   </Alert>
                 )}

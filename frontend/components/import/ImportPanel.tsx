@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import { FileText, Info, AlertTriangle, CheckCircle2, Bot } from "lucide-react";
 import { getErrorMessage } from "@/lib/utils";
+import { rifiutoDaErrore } from "@/lib/import-rifiuto";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -144,7 +145,8 @@ export function ImportPanel({
       toast.success("Estrazione PDF completata!");
       onSuccess?.(result);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "Errore durante l'importazione"));
+      const avvisoOcr = rifiutoDaErrore(err)?.avvisoOcr;
+      setError(getErrorMessage(err, "Errore durante l'importazione") + (avvisoOcr ? ` ${avvisoOcr}` : ""));
     } finally { setLoading(false); }
   };
 

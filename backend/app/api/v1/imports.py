@@ -550,7 +550,10 @@ async def upload_pdf(
         mark_error(db, upload_record, e)
         dettaglio = _dettaglio_rifiuto(e)
         if avviso_ocr:
-            dettaglio["avviso_ocr"] = avviso_ocr
+            # nulla e' stato importato: non si rimanda a Rettifiche, si dice che ricaricare il file puo' bastare
+            dettaglio["avviso_ocr"] = avviso_ocr.replace(
+                "Controlla gli importi in Rettifiche.",
+                "Riprova più tardi: con l'OCR principale la lettura può riuscire.")
         raise HTTPException(status_code=422, detail=dettaglio)
     except ValueError as e:
         mark_error(db, upload_record, e)

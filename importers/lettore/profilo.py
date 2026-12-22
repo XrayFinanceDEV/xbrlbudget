@@ -994,6 +994,10 @@ _STACCO_SEGNO = 3.0
 
 
 _TOL_COLONNA_SEGNI = 1.5
+# Trattini allineati che fanno una colonna di segni su una pagina; due bastano su una pagina d'un documento che ha
+# gia' una colonna di segni riconosciuta su un'altra (`_segni_in_colonna`).
+_MIN_SEGNI_IN_COLONNA = 3
+_MIN_SEGNI_ALTRA_PAGINA = 2
 
 
 def in_colonna_di_segni(pagina: int, x1: float, segni_colonna: frozenset[tuple[int, float]]) -> bool:
@@ -1007,7 +1011,8 @@ def meno_staccato(parole: list[Parola], i: int, trovati: list, pagina: int = 0,
     """La parola `i` e' un trattino che fa da segno meno all'importo che la segue, e che sta in una colonna mentre il
     trattino no. Due forme: a un soffio dall'importo («Utile (Perdita) dell'esercizio - 1.000»; due trattini
     di fila, «merci - - 300», sono una convenzione che non si legge dal solo segno), oppure in una colonna di
-    segni, trattini allineati sulla stessa x in tre o piu' righe della pagina («Passivo B) IMMOBILIZZAZIONI - FONDI
+    segni, trattini allineati sulla stessa x in tre o piu' righe della pagina (due, se un'altra pagina ha gia' la sua
+    colonna di segni: `_segni_in_colonna`) («Passivo B) IMMOBILIZZAZIONI - FONDI
     -   1.000»: a 33 pt dall'importo, ma sempre alla stessa x)."""
     if i + 1 >= len(parole) or parole[i].testo not in _TRATTINI or trovati[i] is not None or trovati[i + 1] is None:
         return False
@@ -1025,7 +1030,8 @@ def _segni_in_colonna(righe: list[RigaFisica], colonne: list[Colonna],
                       intere: frozenset[int]) -> frozenset[tuple[int, float]]:
     """(pagina, x media) dei gruppi di trattini che fanno una colonna di segni: tre o piu' trattini fuori colonna,
     ciascuno subito prima di un importo in colonna ma a piu' di un soffio da lui, con il bordo destro entro ±1,5 pt
-    gli uni dagli altri."""
+    gli uni dagli altri. Su una pagina senza una colonna sua ne bastano due quando un'altra pagina del documento ne
+    ha una."""
     per_pagina: dict[int, list[float]] = {}
     for r in righe:
         trovati = [_in_colonna(p, colonne, intere) for p in r.parole]
@@ -1035,15 +1041,26 @@ def _segni_in_colonna(righe: list[RigaFisica], colonne: list[Colonna],
                 imp = leggi_importo(r.parole[i + 1].testo)
                 if imp is not None and imp.forma != "zero" and imp.valore > 0:
                     per_pagina.setdefault(r.pagina, []).append(p.x1)
-    out = set()
-    for pagina, xs in per_pagina.items():
-        gruppo: list[float] = []
+    def _gruppi(xs: list[float]) -> list[list[float]]:
+        gruppi, gruppo = [], []
         for x in sorted(xs) + [float("inf")]:
             if gruppo and x - gruppo[-1] > _TOL_COLONNA_SEGNI:
-                if len(gruppo) >= 3:
-                    out.add((pagina, sum(gruppo) / len(gruppo)))
+                gruppi.append(gruppo)
                 gruppo = []
             gruppo.append(x)
+        return gruppi
+
+    out = set()
+    for pagina, xs in per_pagina.items():
+        out.update((pagina, sum(g) / len(g)) for g in _gruppi(xs) if len(g) >= _MIN_SEGNI_IN_COLONNA)
+    if out:
+        # Un documento che ha gia' una colonna di segni su una pagina la tiene sulle altre: li' bastano due trattini
+        # allineati (giro di dicembre 2026, slug `meno-staccato-dall-importo`: sulla pagina del passivo i soli VIII
+        # e IX col meno, e la perdita dell'esercizio diventava un utile). Uno solo resta un separatore possibile.
+        con_colonna = {p for p, _ in out}
+        for pagina, xs in per_pagina.items():
+            if pagina not in con_colonna:
+                out.update((pagina, sum(g) / len(g)) for g in _gruppi(xs) if len(g) >= _MIN_SEGNI_ALTRA_PAGINA)
     return frozenset(out)
 
 

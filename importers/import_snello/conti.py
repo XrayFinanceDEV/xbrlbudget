@@ -49,24 +49,38 @@ def _e_discendente_vero(p: str, q: str) -> bool:
 
 def _lato_passivo(foglie) -> str | None:
     """La colonna fisica (L/R) del passivo in un prospetto a sezioni contrapposte: quella dove
-    il modello ha messo la maggioranza delle voci di passivo. None se non si vede."""
+    il modello ha messo la maggioranza delle voci di passivo. None se non si vede.
+
+    I risultati (VIII portati a nuovo, IX dell'esercizio) non votano: e' proprio il loro segno
+    che questa colonna deve decidere, e una perdita sta per natura nell'altra colonna (budget_623:
+    perdita pregressa e corrente in Dare contro il solo capitale in Avere, 2 voti a 1)."""
     voti = Counter(f.lato for f in foglie
-                   if f.percorso and f.percorso.startswith("SPP.") and f.lato in ("L", "R"))
+                   if f.percorso and f.percorso.startswith("SPP.") and f.lato in ("L", "R")
+                   and not f.percorso.startswith(("SPP.A.VIII", "SPP.A.IX")))
     if not voti or (len(voti) == 2 and voti["L"] == voti["R"]):
         return None
     return voti.most_common(1)[0][0]
 
 
 def _segno_pregresso(f, due_lati: bool, lato_passivo: str | None, didascalia: bool = True) -> Decimal:
-    """Il segno di un risultato pregresso. La didascalia lo dice quando nomina UTILE o PERDITA
-    (sign_by_caption). Quando e' neutra ("RISULT. D'ESERCIZIO PROVV. ANNO PRECEDENTE",
-    budget_1439) a sezioni contrapposte decide la colonna, come per ogni voce: nella colonna
-    del passivo e' un utile, nell'altra una perdita. A colonna unica, o senza una colonna del
-    passivo riconoscibile, resta la regola di prima (``didascalia=False``: il valore letto)."""
-    testo = (f.testo or "").upper()
-    neutra = not any(k in testo for k in ("UTIL", "PERDIT", "AVANZ"))
-    if neutra and due_lati and lato_passivo and f.lato in ("L", "R"):
-        return abs(f.valore) if f.lato == lato_passivo else -abs(f.valore)
+    """Il segno di un risultato pregresso: la colonna e' la verita' sul lato, la didascalia
+    decide la voce (CLAUDE.md, «Invarianti e trappole»).
+
+    A sezioni contrapposte, con una colonna del passivo riconoscibile, decide la colonna, come
+    per ogni voce: nella colonna del passivo vale l'importo stampato (un utile, o una perdita
+    stampata col meno), nell'altra e' una perdita (budget_1439, «RISULT. D'ESERCIZIO PROVV.
+    ANNO PRECEDENTE» stampato a pareggio fra le attivita'). Giro di dicembre 2026 (slug
+    ``segno-pregresso``): prima la colonna decideva solo per una didascalia neutra, e una
+    didascalia che nominava l'utile vinceva sulla colonna - «DIFFERENZA DA ESERCIZIO
+    PRECEDENTE», stampata a pareggio fra le attivita' con accanto la parola UTILE del lato
+    opposto, entrava come utile e il passivo si spostava di 2x l'importo.
+
+    A colonna unica, o senza una colonna del passivo riconoscibile, la didascalia lo dice
+    quando nomina UTILE o PERDITA (``sign_by_caption``); una didascalia che li nomina entrambi,
+    «Utili (perdite) portati a nuovo», non dice il segno e vale l'importo stampato (slug
+    ``segno-utili-perdite-portati``). ``didascalia=False``: il valore letto."""
+    if due_lati and lato_passivo and f.lato in ("L", "R"):
+        return f.valore if f.lato == lato_passivo else -abs(f.valore)
     return sign_by_caption(f.testo, f.valore) if didascalia else f.valore
 
 
@@ -90,6 +104,9 @@ def _corsia(f, due_lati: bool):
 # segno libero - una perdita stampata (1.059) e' una perdita, non un utile: con ``abs`` il risultato
 # si spostava di 2x il suo importo. ce13/ce14 (proventi da partecipazioni, altri proventi
 # finanziari) restano a segno fisso: un provento non e' mai negativo.
+# Giro di dicembre 2026 (slug ``ce10-segno-perso``): in modo "conti" a COLONNA UNICA non c'e' una
+# colonna fisica che governi il segno, e questi campi tornano a segno libero anche li'
+# (``_segno_ce_colonna_unica``); a sezioni contrapposte decide sempre la colonna.
 _CE_SEGNO_LIBERO = {"ce02", "ce03", "ce10", "ce16"}
 
 # Solo modo "legge" (da_coppie): RIMBORSO/RIMBORSI e RETTIFICA/RETTIFICHE sono state tolte dal
@@ -442,6 +459,55 @@ def _rimanenze_per_natura(f, codice: str, diag: dict) -> str:
     return nuovo
 
 
+# Il capo di un conto di rimanenze, dalla sua descrizione: «RIM. FINALI», «RIM.FIN», «Rimanenze iniziali»,
+# «ESISTENZE INIZIALI». «Esistenze» da sola sono le iniziali; un testo che li nomina entrambi non decide.
+_RIMANENZE_FINALI = re.compile(r"FINAL|\bFIN\b")
+_RIMANENZE_INIZIALI = re.compile(r"INIZ")
+
+
+def _capo_rimanenze(testo: str) -> str | None:
+    t = (testo or "").upper()
+    finali, iniziali = bool(_RIMANENZE_FINALI.search(t)), bool(_RIMANENZE_INIZIALI.search(t))
+    if finali and not iniziali:
+        return "finali"
+    if iniziali and not finali:
+        return "iniziali"
+    if not finali and "ESISTENZ" in t:
+        return "iniziali"
+    return None
+
+
+def _segno_ce_colonna_unica(f, codice: str, convenzioni: tuple[int, int]) -> Decimal:
+    """Segno di un campo CE in modo "conti" a colonna unica, dove nessuna colonna fisica dice il lato.
+
+    Un campo a segno fisso prende il valore assoluto, come sempre. Un campo a segno libero
+    (``_CE_SEGNO_LIBERO``: le variazioni ce02/ce03/ce10 e i cambi ce16) no, perche' il suo segno
+    e' l'informazione (giro di dicembre 2026, slug ``ce10-segno-perso``):
+
+    - un conto di rimanenze che dice il suo capo prende il segno dal testo: le iniziali sono un
+      costo, le finali lo riducono, quindi in ce10 iniziali +, finali -; in ce02/ce03 (fra i
+      ricavi) il contrario. Un elenco di conti stampa iniziali e finali in lordo, senza meno;
+    - ce16 col testo che nomina solo la perdita (o solo l'utile) su cambi e' una perdita (un utile);
+    - altrimenti la variazione stampata (B.11 di uno schema di legge letto a conti, «-4.000»)
+      tiene il segno letto, moltiplicato per la convenzione di stampa del documento (``convenzioni``:
+      costi, ricavi; +1 quando li stampa positivi), come in ``_segno_ce_legge``."""
+    if codice not in _CE_SEGNO_LIBERO:
+        return abs(f.valore)
+    v = abs(f.valore)
+    capo = _capo_rimanenze(f.testo) if e_conto_rimanenze(f.testo) else None
+    if capo is not None and codice in ("ce02", "ce03", "ce10"):
+        riduce = (capo == "finali") if codice == "ce10" else (capo == "iniziali")
+        return -v if riduce else v
+    if codice == "ce16":
+        testo = (f.testo or "").upper()
+        if "PERDIT" in testo and "UTIL" not in testo:
+            return -v
+        if "UTIL" in testo and "PERDIT" not in testo:
+            return v
+    convenzione_costi, convenzione_ricavi = convenzioni
+    return f.valore * (convenzione_ricavi if codice in _CE_SEGNO_LIBERO_RICAVI else convenzione_costi)
+
+
 # la didascalia di legge della voce A del CE, col solo totale (mai «Totale valore della produzione», ne' A.1-A.5)
 _VALORE_PRODUZIONE = re.compile(r"^\s*A\s*\)\s*valore\s+della\s+produzione\b", re.I)
 
@@ -566,10 +632,15 @@ def da_foglie(foglie):
         if f.percorso == "SPP.A.VIII":
             # Qwen riserva VIII al portato a nuovo: una didascalia non riconosciuta (generica,
             # o mancante) non toglie fiducia al percorso esplicito, e il segno resta quello
-            # letto (nessuna contropartita per un conto di netto, come applica_lato).
-            pregresso += f.valore
+            # letto (nessuna contropartita per un conto di netto, come applica_lato) - salvo a
+            # sezioni contrapposte con una colonna del passivo riconoscibile: li' decide la
+            # colonna, come per il pregresso riconosciuto dalla didascalia (giro di dicembre
+            # 2026, slug ``segno-pregresso``: «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata
+            # nella colonna dell'attivo e' una perdita, non un utile).
+            v = _segno_pregresso(f, due_lati, lato_passivo, didascalia=False)
+            pregresso += v
             _grezzo(f)
-            diag["risultato_precedente"].append([f.id, f.percorso, str(f.valore.quantize(_C))])
+            diag["risultato_precedente"].append([f.id, f.percorso, str(v.quantize(_C))])
             continue
         if f.percorso in ("R", "SPP.A.IX"):
             # control_caption e' un test sulla didascalia: si applica SOLO qui, su un percorso
@@ -609,6 +680,9 @@ def da_foglie(foglie):
             _grezzo(f)
         per_famiglia[famiglia(codice)].append((f, codice, False))
     importi = defaultdict(Decimal)
+    convenzioni_colonna_unica = (
+        _convenzione_costi([(None, f.valore, c) for f, c, _t in per_famiglia.get("cos", ())]),
+        _convenzione_ricavi([(None, f.valore, c) for f, c, _t in per_famiglia.get("ric", ())]))
     for fam, elementi in per_famiglia.items():
         if fam in ("cos", "ric"):
             # Fix round 2 (ruling del proprietario, 2026-09-28): "la colonna decide, contro la
@@ -627,11 +701,14 @@ def da_foglie(foglie):
             if not due_lati:
                 # Colonna unica: _corsia degenera al segno stesso (nessuna colonna fisica da
                 # cui dedurre nulla - un "voto" qui sarebbe un voto sul segno letto, che e'
-                # esattamente cio' che non ci si puo' fidare), quindi ogni campo prende il
-                # valore assoluto, come un campo a segno fisso (test preesistente,
-                # colonna_unica: CE.A.1 letto -60 e' comunque un ricavo vero, +60,00).
+                # esattamente cio' che non ci si puo' fidare), quindi ogni campo a segno fisso
+                # prende il valore assoluto (test preesistente, colonna_unica: CE.A.1 letto -60
+                # e' comunque un ricavo vero, +60,00). I campi a segno libero no
+                # (``_segno_ce_colonna_unica``, giro di dicembre 2026, slug ``ce10-segno-perso``):
+                # una variazione stampata col meno e' una variazione negativa, e col valore
+                # assoluto l'utile si spostava di 2x il suo importo.
                 for f, codice, _t in elementi:
-                    v = abs(f.valore)
+                    v = _segno_ce_colonna_unica(f, codice, convenzioni_colonna_unica)
                     if v != f.valore:
                         diag["ce_segno_forzato"].append(
                             [f.id, codice, str(f.valore.quantize(_C)), str(v.quantize(_C))])

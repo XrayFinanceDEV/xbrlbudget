@@ -1273,3 +1273,117 @@ def test_sotto_voci_positive_restano_e_non_si_dichiara_nulla():
     assert bs["sp03a_terreni_fabbricati"] == D("100.00")
     assert bs["sp03b_impianti_macchinari"] == D("50.00")
     assert diag["immobilizzazioni_solo_totale"] == []
+
+
+# --- Giro di dicembre 2026 (Batch 2, segni). Cifre e nomi inventati. ---------------------------
+
+
+def test_colonna_unica_la_variazione_di_b11_tiene_il_segno_stampato():  # modo conti
+    """Uno schema di legge letto a conti, colonna unica: «11) variazioni delle rimanenze ...
+    -40» e' una variazione negativa (giacenza cresciuta, costo ridotto). Col valore assoluto
+    l'utile si spostava di 2x l'importo (slug ce10-segno-perso)."""
+    foglie = [
+        _f(1, "T", "1000", "CE.A.1", testo="1) ricavi delle vendite", sezione="ce"),
+        _f(2, "T", "600", "CE.B.6", testo="6) per materie prime", sezione="ce"),
+        _f(3, "T", "-40", "CE.B.11", testo="11) variazioni delle rimanenze di materie prime", sezione="ce"),
+        _f(4, "T", "15", "CE.A.2", testo="2) variazioni delle rimanenze di prodotti", sezione="ce"),
+    ]
+    _, ce, diag = da_foglie(foglie)
+    assert ce["ce10_var_rimanenze_mat_prime"] == D("-40.00")
+    assert ce["ce02_variazioni_rimanenze"] == D("15.00")
+    assert diag["ce_segno_forzato"] == []
+
+
+def test_colonna_unica_variazione_segue_la_convenzione_dei_costi_negativi():  # modo conti
+    """Un elenco a colonna unica che stampa i costi col meno: la variazione di B.11 stampata
+    +25 e' una riduzione del costo, come in modo legge (``_segno_ce_legge``)."""
+    foglie = [
+        _f(1, "T", "-500", "CE.B.6", testo="acquisti materie", sezione="ce"),
+        _f(2, "T", "-200", "CE.B.7", testo="servizi", sezione="ce"),
+        _f(3, "T", "25", "CE.B.11", testo="variazione magazzino", sezione="ce"),
+        _f(4, "T", "900", "CE.A.1", testo="ricavi", sezione="ce"),
+    ]
+    _, ce, _ = da_foglie(foglie)
+    assert ce["ce10_var_rimanenze_mat_prime"] == D("-25.00")
+    assert ce["ce05_materie_prime"] == D("500.00")
+
+
+def test_colonna_unica_rimanenze_iniziali_e_finali_prendono_il_segno_dal_testo():  # modo conti
+    """Un elenco di conti stampa iniziali e finali in lordo, senza meno: a colonna unica nessuna
+    colonna dice quale riduce. Le finali riducono ce10 e aumentano ce02, le iniziali il contrario."""
+    foglie = [
+        _f(1, "T", "1000", "CE.A.1", testo="ricavi", sezione="ce"),
+        _f(2, "T", "300", "CE.B.6", testo="acquisti", sezione="ce"),
+        _f(3, "T", "90", "CE.B.11", testo="RIM. INIZIALI MAT. PRIME", sezione="ce"),
+        _f(4, "T", "70", "CE.B.11", testo="RIM. FINALI MAT. PRIME", sezione="ce"),
+        _f(5, "T", "50", "CE.A.2", testo="RIMANENZE INIZIALI PRODOTTI FINITI", sezione="ce"),
+        _f(6, "T", "80", "CE.A.2", testo="RIMANENZE FINALI PRODOTTI FINITI", sezione="ce"),
+    ]
+    _, ce, _ = da_foglie(foglie)
+    assert ce["ce10_var_rimanenze_mat_prime"] == D("20.00")      # 90 - 70
+    assert ce["ce02_variazioni_rimanenze"] == D("30.00")         # 80 - 50
+
+
+def test_colonna_unica_perdite_su_cambi_restano_una_perdita():  # modo conti
+    foglie = [
+        _f(1, "T", "1000", "CE.A.1", testo="ricavi", sezione="ce"),
+        _f(2, "T", "12", "CE.C.17-bis", testo="PERDITE SU CAMBI", sezione="ce"),
+        _f(3, "T", "5", "CE.C.17-bis", testo="UTILI SU CAMBI", sezione="ce"),
+    ]
+    _, ce, _ = da_foglie(foglie)
+    assert ce["ce16_utili_perdite_cambi"] == D("-7.00")
+
+
+def test_colonna_unica_utili_perdite_portati_a_nuovo_tengono_il_segno_stampato():  # modo conti
+    """«VIII - Utili (perdite) portati a nuovo 300» stampato positivo e' un utile: prima la
+    parola PERDITE lo rendeva negativo (slug segno-utili-perdite-portati)."""
+    foglie = [
+        _f(1, "T", "1300", "SPA.C.IV.1", sezione="bs"),
+        _f(2, "T", "1000", "SPP.A.I", sezione="bs"),
+        _f(3, "T", "300", "SPP.A.VIII", testo="VIII - Utili (perdite) portati a nuovo", sezione="bs"),
+    ]
+    bs, _, diag = da_foglie(foglie)
+    assert bs["sp12g_utili_perdite_portati"] == D("300.00")
+    assert misura(bs, {})["scarto_sp"] == D("0.00")
+
+
+def test_contrapposte_il_pregresso_prende_il_segno_dalla_colonna_anche_con_utile_nel_testo():  # modo conti
+    """Sezioni contrapposte: «DIFFERENZA DA ESERCIZIO PRECEDENTE» stampata a pareggio fra le
+    attivita' e' una perdita, anche se la riga letta porta con se' la parola UTILE del lato
+    opposto. La colonna e' la verita' sul lato (slug segno-pregresso)."""
+    foglie = [
+        _f(1, "L", "1000", "SPA.C.IV.1", sezione="bs"),
+        _f(2, "L", "200", "SPP.A.VIII", testo="DIFFERENZA DA ESERCIZIO PRECEDENTE UTILE", sezione="bs"),
+        _f(3, "R", "1000", "SPP.A.I", sezione="bs"),
+        _f(4, "R", "100", "SPP.D.7", sezione="bs"),
+        _f(5, "R", "100", "CE.A.1", sezione="ce"),
+    ]
+    bs, ce, diag = da_foglie(foglie)
+    assert bs["sp12g_utili_perdite_portati"] == D("-200.00")
+    assert misura(bs, ce)["scarto_sp"] == D("0.00")
+
+
+def test_contrapposte_viii_neutro_nella_colonna_dell_attivo_e_una_perdita():  # modo conti
+    foglie = [
+        _f(1, "L", "900", "SPA.C.IV.1", sezione="bs"),
+        _f(2, "L", "100", "SPP.A.VIII", testo="RISULTATI A NUOVO", sezione="bs"),
+        _f(3, "R", "1000", "SPP.A.I", sezione="bs"),
+    ]
+    bs, _, _ = da_foglie(foglie)
+    assert bs["sp12g_utili_perdite_portati"] == D("-100.00")
+
+
+def test_riga_di_pareggio_con_asterischi_non_e_un_pregresso():  # modo conti
+    """«**** PERDITA DI ESERCIZIO» a pareggio: non e' un conto (nessuna cifra), quindi non va
+    d'ufficio al pregresso; passa dall'ipotesi e la perdita resta una volta sola, in sp13."""
+    foglie = [
+        _f(1, "L", "700", "SPA.C.IV.1", sezione="bs"),
+        _f(2, "L", "300", "SPP.A.IX", testo="**** PERDITA DI ESERCIZIO", sezione="bs"),
+        _f(3, "R", "1000", "SPP.A.I", sezione="bs"),
+        _f(4, "L", "300", "CE.B.7", sezione="ce"),
+    ]
+    bs, _, diag = da_foglie(foglie)
+    assert bs.get("sp12g_utili_perdite_portati", D("0")) == D("0")
+    assert bs["sp13_utile_perdita"] == D("-300.00")
+    assert diag["risultato_precedente"] == []
+    assert diag["risultato_ambiguo"]["ipotesi"] == "corrente"

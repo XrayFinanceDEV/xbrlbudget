@@ -272,8 +272,13 @@ un bilancio, scrive una copia del PDF col testo decodificato e l'import legge qu
 
 È l'unico segnale che richiede il file su disco. Due vie (`is_contrapposte_file`, `importers/situazione_contabile/best_effort.py`, chiamata da `compute_signals`):
 
-1. **Testuale rapida**: sulle prime 3 pagine, se compare "SEZIONI CONTRAPPOSTE" o "BILANCIO DI
-   VERIFICA" o "TOTALE A PAREGGIO" → vero.
+1. **Testuale rapida**: sulle prime 3 pagine, se compare "TOTALE A PAREGGIO" (un'etichetta di riga,
+   ovunque) o "SEZIONI CONTRAPPOSTE" o "BILANCIO DI VERIFICA" **in un'intestazione** → vero.
+   Intestazione (`_in_intestazione`) = una riga nel quarto superiore della pagina, oppure corta (al
+   massimo 8 parole) ovunque sia. Dicembre 2026: uno schema di legge che in una nota a piè di pagina
+   scriveva «Schema costruito dal bilancio di verifica al …» risultava una «contrapposte», perdeva
+   l'eccezione al modo «conti» e il parser delle situazioni contabili lo leggeva a due lati. Sui 133
+   PDF di produzione di dicembre la regola cambia l'esito solo su quei due file.
 2. **Geometrica**: servono *insieme* (a) token divisi in due bande con almeno 4 elementi per
    lato rispetto al gutter, e (b) intestazioni `ATTIV…`/`PASSIV…` **maiuscole** nel 35%
    superiore della pagina, sulla stessa riga e orizzontalmente separate.

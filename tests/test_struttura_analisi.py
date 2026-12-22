@@ -554,3 +554,198 @@ def test_il_titolo_senza_importi_sotto_o_un_ce_gia_trovato_non_cambiano_nulla():
     testi = {1: "Stato patrimoniale\n" + "x 1.000\n" * 6 + "Conto economico\nsegue in allegato"}
     assert _ce_dal_titolo([1], [], testi) == []
     assert _ce_dal_titolo([1], [3], {1: testi[1] + "\n1.000\n2.000\n3.000"}) == [3]
+
+
+# --- dicembre 2026, lotto 1: pagine dai titoli, coda del prospetto, modo dal profilo (cifre inventate) ---
+
+def _pdf_pagine(tmp_path, pagine, nome="p.pdf"):
+    """Un PDF con una pagina per elenco di righe, ciascuna stampata a sinistra in fila."""
+    doc = fitz.open()
+    for righe in pagine:
+        pg = doc.new_page(width=595, height=842)
+        for i, riga in enumerate(righe):
+            pg.insert_text((30, 30 + i * 12), riga, fontname="helv", fontsize=8)
+    path = str(tmp_path / nome)
+    doc.save(path)
+    return path
+
+
+def test_i_titoli_a_lettere_spaziate_decidono_le_pagine(tmp_path):
+    """Titoli stampati «S T A T O   P A T R I M O N I A L E» e «C O N T O   E C O N O M I C O»: la vision
+    mescolava le pagine dei due lati e i titoli, non riconosciuti, non correggevano nulla."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli, _testi_pagine
+    corpo = [f"voce {k}  1.{k}00,00" for k in range(1, 7)]
+    pdf = _pdf_pagine(tmp_path, [
+        ["S T A T O   P A T R I M O N I A L E", "A T T I V O"] + corpo,
+        ["S T A T O   P A T R I M O N I A L E", "P A S S I V O"] + corpo,
+        ["C O N T O   E C O N O M I C O"] + corpo,
+        ["C O N T O   E C O N O M I C O"] + corpo])
+    testi = _testi_pagine(pdf)
+    assert _pagine_dai_titoli([2], [1, 3, 4], testi) == ([1, 2], [3, 4])
+
+
+def test_il_ce_senza_titolo_si_apre_con_a_valore_della_produzione():
+    """Il CE comincia a meta' pagina sotto i conti d'ordine, senza titolo; «Conto economico» compare solo
+    nell'intestazione delle pagine dopo. La prima voce di legge apre il CE."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: "STATO PATRIMONIALE\n" + corpo, 2: "STATO PATRIMONIALE\n" + corpo,
+             3: "STATO PATRIMONIALE\nConti d'ordine\n0\n0\nTotale conti d'ordine\n0\n"
+                "A) VALORE DELLA PRODUZIONE\n" + corpo,
+             4: "Ditta Esempio\nPagina 4\nData\nCONTO ECONOMICO\n" + corpo}
+    assert _pagine_dai_titoli([2], [1, 3, 4], testi) == ([1, 2, 3], [3, 4])
+
+
+def test_il_ce_finisce_sulla_pagina_del_risultato():
+    """Le note dopo il CE stampano cifre nella prosa: il CE si ferma alla pagina col risultato."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: "STATO PATRIMONIALE\n" + corpo, 2: "CONTO ECONOMICO\n" + corpo,
+             3: corpo + "21) Utile (perdita) del periodo\n5.000\n",
+             4: "Note al bilancio\nImposte stimate per euro 1.200, 3.400 e 4.600 nel periodo."}
+    assert _pagine_dai_titoli([1, 2, 3], [4], testi) == ([1], [2, 3])
+
+
+def test_un_lato_vuoto_dalla_vision_lo_ricostruiscono_i_titoli():
+    """Tre pagine di SP date tutte al CE e nessuna pagina SP: prima i titoli correggevano solo con entrambi i
+    lati gia' trovati, e il passivo non lo leggeva nessuno."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: "STATO PATRIMONIALE ATTIVO\n" + corpo, 2: corpo, 3: "STATO PATRIMONIALE PASSIVO\n" + corpo,
+             4: corpo, 5: "CONTO ECONOMICO\n" + corpo, 6: corpo}
+    assert _pagine_dai_titoli([], [1, 2, 3, 5], testi) == ([1, 2, 3, 4], [5, 6])
+
+
+def test_un_titolo_dello_sp_su_una_pagina_non_vista_non_apre_lo_sp():
+    """Una relazione di analisi con «Stato patrimoniale riclassificato» a p.2 e il bilancio in allegato: con un
+    lato solo dalla vision, il titolo su una pagina che la vision non ha visto come prospetto non decide."""
+    from importers.struttura_documento.analisi import _pagine_dai_titoli
+    corpo = "voce 1.000,00\n" * 6
+    testi = {1: corpo, 2: "Stato patrimoniale riclassificato\n" + corpo, 3: corpo,
+             4: "Conto economico\n" + corpo, 5: "Stato patrimoniale passivo\n" + corpo}
+    assert _pagine_dai_titoli([5], [], testi) == ([5], [])
+
+
+def test_senza_pagine_sp_dalla_vision_il_titolo_stampato_apre_lo_sp():
+    from importers.struttura_documento.analisi import _sp_dal_titolo
+    testi = {1: "Note\n", 2: "STATO PATRIMONIALE\n" + "x 1.000\n" * 6, 3: "y 2.000\n" * 6}
+    assert _sp_dal_titolo([], [2, 3], testi) == [2, 3]
+    assert _sp_dal_titolo([2], [3], testi) == [2]
+
+
+_CAPTIONS_DEBITI = ["12) Debiti tributari", "1.200,00", "13) Debiti verso istituti di previdenza", "2.300,00",
+                    "14) Altri debiti", "3.400,00", "Totale debiti", "6.900,00", "E) Ratei e risconti", "4.500,00",
+                    "TOTALE PASSIVO", "11.400,00"]
+
+
+def _mappa(pagina, tipo, schema="iv_cee_di_legge"):
+    return {"pagina": pagina, "tipo_pagina": tipo, "schema": schema, "continuazione": False,
+            "sezioni": [{"posizione": "unica", "contenuto": "misto", "colonne": []}] if tipo.startswith("prospetto")
+            else []}
+
+
+def _pdf_sp_dettaglio_ce(tmp_path):
+    return _pdf_pagine(tmp_path, [["STATO PATRIMONIALE", "D) Debiti", "7) Debiti verso fornitori", "9.000,00"]
+                                  + [f"voce {k} 1.{k}00,00" for k in range(5)],
+                                  _CAPTIONS_DEBITI,
+                                  ["CONTO ECONOMICO"] + [f"voce {k} 2.{k}00,00" for k in range(6)]])
+
+
+def test_una_pagina_di_dettaglio_che_continua_il_prospetto_si_assorbe(tmp_path):
+    """La coda dei debiti con «TOTALE PASSIVO» data dalla vision come dettaglio: in modo «legge» le pagine di
+    dettaglio non entrano nella lettura delle macro voci, e i debiti 12)-14) li perdeva."""
+    pdf = _pdf_sp_dettaglio_ce(tmp_path)
+    out = _assorbi_continuazioni_perse([_mappa(1, "prospetto_sp"), _mappa(2, "dettaglio_conti", "elenco_piatto"),
+                                        _mappa(3, "prospetto_ce")], pdf)
+    assert out[1]["tipo_pagina"] == "prospetto_sp" and out[1]["continuazione"] is True
+    assert out[1]["assorbita_da"] == "dettaglio_conti"
+    # non vota: il voto resta quello della vision, una pagina SP e una CE di legge
+    assert route_da_mappe(out) == ROUTE_IVCEE
+
+
+def test_una_pagina_di_soli_conti_non_si_assorbe(tmp_path):
+    pdf = _pdf_pagine(tmp_path, [["STATO PATRIMONIALE"] + [f"voce {k} 1.{k}00,00" for k in range(6)],
+                                 [f"9010{k} CONTO DI ESEMPIO {k}  1.{k}00,00" for k in range(8)]])
+    out = _assorbi_continuazioni_perse([_mappa(1, "prospetto_ce"), _mappa(2, "dettaglio_conti", "elenco_piatto")],
+                                       pdf)
+    assert out[1]["tipo_pagina"] == "dettaglio_conti"
+
+
+def test_dopo_la_chiusura_del_lato_un_dettaglio_non_si_assorbe(tmp_path):
+    """Dopo «21) Utile (perdita) dell'esercizio» col suo importo il CE e' chiuso: l'allegato di dettaglio che
+    segue, anche con didascalie di legge, non e' la sua coda."""
+    pdf = _pdf_pagine(tmp_path, [["CONTO ECONOMICO"] + [f"voce {k} 1.{k}00,00" for k in range(5)]
+                                 + ["21) Utile (perdita) dell'esercizio", "4.000,00"],
+                                 ["7) per servizi", "1.000,00", "8) per godimento di beni di terzi", "2.000,00",
+                                  "9) per il personale", "3.000,00", "a) salari e stipendi", "2.500,00"]])
+    out = _assorbi_continuazioni_perse([_mappa(1, "prospetto_ce"), _mappa(2, "dettaglio_conti", "elenco_piatto")],
+                                       pdf)
+    assert out[1]["tipo_pagina"] == "dettaglio_conti"
+
+
+def test_la_catena_attraversa_una_pagina_di_dettaglio(tmp_path):
+    """CE a p.1, dettaglio a p.2 (coda del CE), nota_o_testo a p.3 col risultato: prima la catena si fermava
+    alla pagina di dettaglio e la p.3, con gli oneri e il risultato, non la leggeva nessuno."""
+    pdf = _pdf_pagine(tmp_path, [["CONTO ECONOMICO"] + [f"voce {k} 1.{k}00,00" for k in range(6)],
+                                 ["7) per servizi", "1.000,00", "8) per godimento di beni di terzi", "2.000,00",
+                                  "9) per il personale", "3.000,00", "10) ammortamenti", "4.000,00",
+                                  "14) oneri diversi di gestione", "5.000,00"],
+                                 ["17) interessi e altri oneri finanziari", "1.100,00", "20) imposte", "2.200,00",
+                                  "21) Utile (perdita) dell'esercizio", "3.300,00", "x 4.400,00", "y 5.500,00"]])
+    out = _assorbi_continuazioni_perse([_mappa(1, "prospetto_ce"), _mappa(2, "dettaglio_conti", "elenco_piatto"),
+                                        _mappa(3, "nota_o_testo", "elenco_piatto")], pdf)
+    assert [m["tipo_pagina"] for m in out] == ["prospetto_ce"] * 3
+    assert "assorbita_da" not in out[2]
+
+
+def test_la_pagina_di_dettaglio_assorbita_resta_al_recupero_dei_dettagli(tmp_path, monkeypatch):
+    from importers.struttura_documento import analisi as A
+    pdf = _pdf_sp_dettaglio_ce(tmp_path)
+    mappe = [_mappa(1, "prospetto_sp"), _mappa(2, "dettaglio_conti", "elenco_piatto"), _mappa(3, "prospetto_ce")]
+    monkeypatch.setattr(A, "mappa_documento", lambda pdf, mappa_pagina_fn=None: [dict(m) for m in mappe])
+    s = A.analizza_struttura(pdf)
+    assert s.pagine_sp == [1, 2] and s.pagine_ce == [3]
+    assert s.pagine_dettaglio == [] and s.pagine_dettaglio_assorbite == [2]
+    assert s.pagine_dettagli() == {1, 2}
+    assert s.report()["pagine_dettaglio_assorbite"] == [2]
+    assert s.modo == "legge"
+
+
+def test_con_le_pagine_di_dettaglio_nella_lettura_macro_la_pagina_assorbita_ci_resta(tmp_path, monkeypatch):
+    """Schema con dettaglio conti: le pagine di dettaglio entrano nella lettura macro di SP e CE. Una pagina
+    assorbita come coda dello SP prima la leggevano tutte e due, e continua cosi'."""
+    from importers.struttura_documento import analisi as A
+    pdf = _pdf_sp_dettaglio_ce(tmp_path)
+    mappe = [_mappa(1, "prospetto_sp"), _mappa(2, "dettaglio_conti", "elenco_piatto"), _mappa(3, "prospetto_ce")]
+    monkeypatch.setattr(A, "mappa_documento", lambda pdf, mappa_pagina_fn=None: [dict(m) for m in mappe])
+    monkeypatch.setattr("importers.standard_ivcee_parser.riconosci_schema_con_dettaglio", lambda pdf: object())
+    s = A.analizza_struttura(pdf)
+    assert s.modo == "legge_con_dettaglio" and s.macro_include_dettaglio is True
+    assert s.pagine_sp == [1, 2] and s.pagine_dettaglio == [2] and s.pagine_dettaglio_assorbite == [2]
+
+
+class _Profilo:
+    def __init__(self, tipo):
+        self.tipo = tipo
+
+
+def test_il_profilo_schema_del_lettore_vince_sul_voto_della_vision(tmp_path, monkeypatch):
+    """Uno schema di legge a una colonna che la vision vota «riclassificato»: in modo «conti» voce, scadenze,
+    sottovoci e totali dello stesso percorso si sommavano. Il profilo deterministico dice «schema»: «legge»."""
+    monkeypatch.setattr("importers.lettore.righe.profilo_pdf", lambda pdf: _Profilo("schema"))
+    mappe = [_p(1, "prospetto_sp", "riclassificato_con_codici_ivcee", ["altro"], ["x"]),
+             _p(2, "prospetto_ce", "piano_dei_conti_gerarchico", ["altro"], ["x"])]
+    assert modo_da_mappe(mappe, pdf=str(tmp_path / "s.pdf")) == "legge"
+    assert modo_da_mappe(mappe) == "conti"          # senza pdf, il voto
+
+
+def test_un_profilo_diverso_da_schema_lascia_il_voto(tmp_path, monkeypatch):
+    mappe = [_p(1, "prospetto_sp", "riclassificato_con_codici_ivcee", ["altro"], ["x"])]
+    for tipo in ("verifica", "contrapposte", "schema-dettaglio", "ignoto"):
+        monkeypatch.setattr("importers.lettore.righe.profilo_pdf", lambda pdf, t=tipo: _Profilo(t))
+        assert modo_da_mappe(mappe, pdf=str(tmp_path / "s.pdf")) == "conti"
+
+    def rotto(pdf):
+        raise RuntimeError("profilo illeggibile")
+    monkeypatch.setattr("importers.lettore.righe.profilo_pdf", rotto)
+    assert modo_da_mappe(mappe, pdf=str(tmp_path / "s.pdf")) == "conti"

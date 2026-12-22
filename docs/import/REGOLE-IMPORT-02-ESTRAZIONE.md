@@ -1841,7 +1841,7 @@ confronta le foglie documento per documento):
   non riapre lo SP). Prima ogni riga prendeva la sezione del «Totale costi» in fondo (`senza_foglie_sp`), o la
   pagina dei costi restava SP; il «Stato patrimoniale attivo totale» con «totale» in coda non è una chiusura;
 - **grassetto finto** (`geometria.parole_pagina`, giro di dicembre 2026): la stessa parola disegnata due volte,
-  spostata di meno di un punto, è una parola sola. La seconda copia raddoppiava le celle («9.992,46 9.992,46»), il
+  spostata di meno di un punto, è una parola sola. La seconda copia raddoppiava le celle («4.321,87 4.321,87»), il
   lettore vedeva colonne fantasma e perdeva le righe in grassetto (totali compresi);
 - **sezione all'indietro** (`profilo._sezioni_dalle_chiusure`): una riga ancora senza sezione prende quella del primo
   totale di chiusura con importi che la segue (attività/passività lo SP, costi/ricavi il CE), anche nelle pagine

@@ -93,9 +93,9 @@ def test_grassetto_finto_la_parola_ripetuta_conta_una_volta(tmp_path):
     # decimi di punto. La seconda copia non e' testo: raddoppiava le celle e faceva vedere colonne fantasma.
     from tests.lettore.pdf_sintetico import scrivi_pdf
     p = tmp_path / "grassetto.pdf"
-    scrivi_pdf(p, [[(50, 100, "TOTALE"), (50.3, 100.3, "TOTALE"), (400, 100, "9.992,46"), (400.3, 100.3, "9.992,46"),
+    scrivi_pdf(p, [[(50, 100, "TOTALE"), (50.3, 100.3, "TOTALE"), (400, 100, "4.321,87"), (400.3, 100.3, "4.321,87"),
                     (50, 120, "CASSA"), (400, 120, "10,00"), (430, 120, "10,00")]])
     righe = _righe(p)
-    assert [w.testo for w in righe[0].parole] == ["TOTALE", "9.992,46"]
+    assert [w.testo for w in righe[0].parole] == ["TOTALE", "4.321,87"]
     # due importi uguali in colonne diverse restano due
     assert [w.testo for w in righe[1].parole] == ["CASSA", "10,00", "10,00"]

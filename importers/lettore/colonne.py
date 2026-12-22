@@ -39,6 +39,14 @@ _RUOLI_TESTATA = {"dare": "dare", "avere": "avere", "saldo": "saldo"}
 # saldo le parole di lato sono le testate delle contrapposte, e non cambiano nulla.
 _LATO_DI_TESTATA = {"costi": "dare", "attivo": "dare", "ricavi": "avere", "passivo": "avere"}
 _PAROLE_RIGA_TESTATA = PAROLE_TESTATA | _ANALISI | set(_RUOLI_TESTATA) | {"dal", "fino", "infrannuale"}
+# Le parole che qualificano una colonna di saldi o di sottovoci (dicembre 2026, `colonna-saldo-iniziale-come-corrente`,
+# `colonna-dettaglio-scambiata-per-corrente`): «Saldo iniziale · Dare · Avere · Saldo finale» sono un periodo solo, il
+# saldo d'apertura e due movimenti accanto al saldo di chiusura; «Saldo dare · Saldo avere» sono i due lati dello stesso
+# saldo; «Dettaglio» e' la colonna delle sottovoci accanto a quella dello schema. Nessuna e' un esercizio precedente.
+# Valgono solo sulle testate del testo (le tabelle OCR di `celle.py` hanno il loro lessico); la valuta «(€)» accanto a
+# una data e il filetto «|» fra le celle sono parole di testata («31/10/2026 (€)», «| Importo |»).
+_QUALIFICHE_TESTATA = {"iniziale", "finale", "dettaglio"}
+_PAROLE_TESTO_TESTATA = _PAROLE_RIGA_TESTATA | _QUALIFICHE_TESTATA | {"€", "eur", ""}
 # Lessico di testata per le intestazioni gia' divise in celle (le tabelle OCR, `celle.py`): quali parole di testata
 # sono di una colonna di valori («Importo», «Esercizio precedente», «Scost. %») e quali della descrizione («Cod.»,
 # «Partitario»); le altre parole di testata stanno in `_PAROLE_RIGA_TESTATA` e in `totali._TESTATA`.
@@ -251,8 +259,29 @@ def _testata_con_didascalia(r: RigaFisica, colonne: list[Colonna]) -> bool:
     if any(etichettate) and not all(etichettate):
         return False
     zona = min(c.x_destra for c in colonne) - _TOL_INTESTAZIONE
-    return (all(_norm(p.testo) in _PAROLE_RIGA_TESTATA or _data(p.testo) for p in r.parole[prima:])
-            and all(_norm(p.testo) in _PAROLE_RIGA_TESTATA or p.x1 <= zona for p in r.parole[:prima]))
+    return (all(_parola_di_testo(p.testo) in _PAROLE_TESTO_TESTATA or _data(p.testo) for p in r.parole[prima:])
+            and all(_parola_di_testo(p.testo) in _PAROLE_TESTO_TESTATA or p.x1 <= zona for p in r.parole[:prima]))
+
+
+def _parola_di_testo(testo: str) -> str:
+    """Una parola di testata del testo senza le parentesi e i filetti attorno: «(€)» -> «€», «|Conto» -> «conto»,
+    «|» -> «»."""
+    return _norm(testo).strip("()[]|").rstrip(":")
+
+
+def _testata_di_ruoli(r: RigaFisica, colonne: list[Colonna]) -> bool:
+    """«ATTIVO Saldo iniziale Dare Avere Saldo finale», «CONTO DESCRIZIONE CONTO SALDO DARE SALDO AVERE»: una testata
+    senza date con la didascalia nella sua zona. Vale solo se nomina una qualifica di colonna (`_QUALIFICHE_TESTATA`)
+    o entrambi i lati, dare e avere: una riga con un solo «Saldo» accanto alla didascalia resta quella di prima (il
+    ruolo «saldo» decide il segno delle celle, e senza una qualifica non lo si sposta). Sopra le colonne, solo parole
+    di testata."""
+    if not colonne or any(_data(p.testo) for p in r.parole):
+        return False
+    zona = min(c.x_destra for c in colonne) - _TOL_INTESTAZIONE
+    nomi = {_parola_di_testo(p.testo) for p in r.parole if p.x1 > zona}
+    if not nomi <= _PAROLE_TESTO_TESTATA:
+        return False
+    return bool(nomi & _QUALIFICHE_TESTATA) or {"dare", "avere"} <= nomi
 
 
 def _intestazioni(righe: list[RigaFisica], colonne: list[Colonna], extra: set[str] = frozenset()):
@@ -274,12 +303,15 @@ def _intestazioni(righe: list[RigaFisica], colonne: list[Colonna], extra: set[st
 
     candidati: dict[int, tuple] = {}     # colonna -> ((pagina, distanza), periodo)
     parole: dict[int, set[str]] = {}
+    vicine: dict[tuple[int, int], float] = {}           # (pagina, colonna) -> la testata piu' vicina sopra gli importi
+    qualifiche: list[tuple[int, int, float, str]] = []   # (pagina, colonna, distanza, parola)
     datate: list[tuple[RigaFisica, dict[int, tuple]]] = []
     zona = min((c.x_destra for c in colonne), default=0.0) - _TOL_INTESTAZIONE
     for r in sorted(righe, key=lambda r: (r.pagina, r.y)):
         if any(_e_importo(p.testo) for p in r.parole):
             continue
-        if not (_e_riga_testata(r) or _testata_con_didascalia(r, colonne)):
+        di_prima = _e_riga_testata(r) or _testata_con_didascalia(r, colonne)
+        if not (di_prima or _testata_di_ruoli(r, colonne)):
             # «ATTIVITA' CORRENTE PRECEDENTE»: per le sole parole chieste in piu', anche una testata senza date con
             # la didascalia nella sua zona
             if extra and not any(_data(p.testo) for p in r.parole) \
@@ -291,11 +323,29 @@ def _intestazioni(righe: list[RigaFisica], colonne: list[Colonna], extra: set[st
             continue
         if periodi := _periodi_riga(r, colonne):
             datate.append((r, periodi))
-        for p in r.parole:
-            n = _norm_testata(p.testo)
-            if (n in _ANALISI or n in _RUOLI_TESTATA or n in extra) and (c := _sopra(p, colonne)) is not None \
-                    and distanza(r, c.indice) is not None:
+        nomi_riga = [_norm_testata(p.testo) for p in r.parole]
+        for k, (p, n) in enumerate(zip(r.parole, nomi_riga)):
+            if (c := _sopra(p, colonne)) is None or (d := distanza(r, c.indice)) is None:
+                continue
+            vicine[(r.pagina, c.indice)] = min(d, vicine.get((r.pagina, c.indice), d))
+            # su una testata senza date (`_testata_di_ruoli`) una parola che sporge a destra oltre il bordo della
+            # colonna e' la testata di una colonna che non porta importi («% DARE % AVERE» accanto a «SALDO AVERE»)
+            if not di_prima and p.x1 > c.x_destra + _TOL_COLONNA:
+                continue
+            if n in _QUALIFICHE_TESTATA:
+                qualifiche.append((r.pagina, c.indice, d, n))
+            elif n in _ANALISI or n in _RUOLI_TESTATA or n in extra:
                 parole.setdefault(c.indice, set()).add(n)
+                # «Saldo dare», «Saldo avere» sulla stessa colonna: il lato del saldo, una parola sola
+                if n == "saldo" and k + 1 < len(r.parole) and nomi_riga[k + 1] in ("dare", "avere") \
+                        and _sopra(r.parole[k + 1], colonne) is c:
+                    parole[c.indice].add(f"saldo {nomi_riga[k + 1]}")
+    # Una qualifica («iniziale», «finale», «dettaglio») vale solo dalla testata piu' vicina sopra gli importi della
+    # colonna, sulla sua pagina (con la stessa tolleranza delle testate su due righe): una frase piu' in alto («Stampa i
+    # clienti e i fornitori in dettaglio») non e' la testata della colonna.
+    for pagina, i, d, n in qualifiche:
+        if d <= vicine[(pagina, i)] + _TESTATA_SU_DUE_RIGHE:
+            parole.setdefault(i, set()).add(n)
     # La testata datata piu' vicina sopra gli importi della colonna decide, anche se non la copre: una riga datata piu'
     # in alto («Bilancio di verifica al 30/06/2025», sopra una testata «Periodo al 30/06/2026 … al 30/06/2025» che
     # copre altre colonne) non da' il periodo a una colonna che la testata vera lascia senza data. Le righe datate a
@@ -455,12 +505,11 @@ def _ruoli(colonne: list[Colonna], valori: list[list], parole: dict[int, set[str
     differenze: list[int] = []
     for c in colonne:
         nomi = parole.get(c.indice, set())
-        testata = {_RUOLI_TESTATA[n] for n in nomi if n in _RUOLI_TESTATA}
-        if len(testata) == 1:           # dare/avere/saldo: l'intestazione decide (saldo = dare - avere)
-            c.ruolo = testata.pop()
-            continue
-        if testata:
-            c.ruolo = "ignoto"
+        testata = _ruolo_di_testata(nomi)
+        if testata is not None:         # l'intestazione decide (saldo = dare - avere)
+            c.ruolo = testata
+            if testata == "esercizio":
+                esercizi.append(c.indice)
             continue
         forme = [riga[3][c.indice] for riga in valori if riga[3][c.indice] not in (None, "zero")]
         if forme and sum(1 for f in forme if f == "percentuale") >= max(1, len(forme) // 2):
@@ -482,6 +531,32 @@ def _ruoli(colonne: list[Colonna], valori: list[list], parole: dict[int, set[str
             continue
         c.ruolo = "esercizio"
         esercizi.append(c.indice)
+
+
+def _ruolo_di_testata(nomi: set[str]) -> str | None:
+    """Il ruolo che le parole di testata sopra la colonna decidono; None se non ne decidono uno.
+
+    - «Saldo iniziale»: il saldo d'apertura del periodo, mai l'esercizio precedente ne' un valore da leggere.
+    - «Dettaglio»: le sottovoci accanto alla colonna dello schema, gia' contate dalle loro voci (mai sommate).
+    - «Saldo finale»: il saldo di chiusura del periodo, cioe' la colonna dei valori. Resta «esercizio» e non
+      «saldo», perche' il segno delle sue celle lo decide il documento (`foglie._e_saldo`): una situazione
+      riclassificata stampa il passivo positivo come l'attivo.
+    - «Saldo dare» / «Saldo avere» (le due parole di seguito sulla stessa colonna): un lato dello stesso saldo, come
+      «Dare» / «Avere».
+    - Una sola fra dare, avere e saldo: quella; piu' d'una senza qualifica: ignoto."""
+    if "iniziale" in nomi:
+        return "iniziale"
+    if "dettaglio" in nomi:
+        return "dettaglio"
+    if "finale" in nomi and not nomi & {"dare", "avere"}:
+        return "esercizio"
+    composti = nomi & {"saldo dare", "saldo avere"}
+    if len(composti) == 1:
+        return composti.pop().split()[1]
+    ruoli = {_RUOLI_TESTATA[n] for n in nomi if n in _RUOLI_TESTATA}
+    if len(ruoli) == 1:
+        return ruoli.pop()
+    return "ignoto" if ruoli else None
 
 
 _TOL_PERCENTUALE = Decimal("0.06")      # una percentuale stampata con un decimale, arrotondata

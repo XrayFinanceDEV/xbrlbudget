@@ -433,3 +433,87 @@ def test_un_elenco_il_cui_totale_non_ripete_alcun_conto_resta():
     ]
     assert R.escludi_partitari(righe) == []
     assert {"c1", "c2"} <= {r.id for r in R.foglie(righe)}
+
+
+# --- Dicembre 2026 (`saldo-per-conteggio-colonne`): le celle per posizione, non per conteggio ---
+
+
+def _senza_lettore(monkeypatch, fisiche, meno=False):
+    from importers import detail_enrichment as DE
+    monkeypatch.setattr(DE, "collect_source_rows", lambda *a, **k: fisiche)
+    monkeypatch.setattr(R, "meno_staccati_nel_documento", lambda *a, **k: meno)
+
+
+def test_trattino_cella_vuota_non_sposta_l_anno_precedente_sulla_corrente(monkeypatch):
+    """Due colonne, corrente e precedente; il documento stampa «-» per la cella vuota («Altre - -»). «Merci - 900,00»
+    ha la corrente vuota: l'importo e' dell'anno prima, mai il saldo della riga (prima `saldo` contava i soli importi
+    e prendeva il primo)."""
+    _senza_lettore(monkeypatch, [_riga_fisica("r1", "Impianti 1.200,00 1.100,00", ["1200", "1100"], [420.0, 510.0]),
+                                 _riga_fisica("r2", "Altre - -", [], []),
+                                 _riga_fisica("r3", "Merci - 900,00", ["900"], [515.0]),
+                                 _riga_fisica("r4", "Cassa 50,00 -", ["50"], [440.0])])
+    righe = R.righe_da_pdf("x.pdf", None, ["saldo_corrente", "saldo_precedente"])
+    assert {r.id: r.valore for r in righe} == {"r1": D("1200.00"), "r2": None, "r3": None, "r4": D("50.00")}
+
+
+def test_senza_trattino_in_coda_un_trattino_davanti_all_importo_resta_come_prima(monkeypatch):
+    """Senza una riga che chiuda con un trattino al posto dell'ultima cella, ne' una colonna di segni, il documento non
+    dice che cosa sia «-»: la lettura resta quella di sempre."""
+    _senza_lettore(monkeypatch, [_riga_fisica("r1", "Impianti 1.200,00 1.100,00", ["1200", "1100"], [420.0, 510.0]),
+                                 _riga_fisica("r2", "Ricavi art. 8 - 300,00", ["300"], [430.0])])
+    righe = R.righe_da_pdf("x.pdf", None, ["saldo_corrente", "saldo_precedente"])
+    assert {r.id: r.valore for r in righe}["r2"] == D("300.00")
+
+
+def test_meno_staccato_in_colonna_di_segni_e_il_segno_della_cella(monkeypatch):
+    """Una colonna sola e i segni stampati a parte («- 4.000», una colonna di trattini che la geometria del lettore
+    riconosce): l'importo e' negativo. Senza quella prova lo stesso testo resta positivo (un trattino che chiude la
+    descrizione non e' un segno)."""
+    fisiche = [_riga_fisica("r1", "Capitale 10.000", ["10000"], [400.0]),
+               _riga_fisica("r2", "Utili (perdite) portati a nuovo - 4.000", ["4000"], [405.0]),
+               _riga_fisica("r3", "Totale partecipazioni -", [], [])]
+    _senza_lettore(monkeypatch, fisiche, meno=True)
+    valori = {r.id: r.valore for r in R.righe_da_pdf("x.pdf", None, ["saldo_corrente"])}
+    assert valori["r2"] == D("-4000.00") and valori["r1"] == D("10000.00") and valori["r3"] is None
+    _senza_lettore(monkeypatch, fisiche, meno=False)
+    assert {r.id: r.valore for r in R.righe_da_pdf("x.pdf", None, ["saldo_corrente"])}["r2"] == D("4000.00")
+
+
+def test_celle_in_coda():
+    assert R.celle_in_coda("B.I.7 Altre - -") == [None, None]
+    assert R.celle_in_coda("Merci - 900,00") == [None, (D("900.00"), "")]
+    assert R.celle_in_coda("Merci - 900,00", meno_staccato=True) == [(D("-900.00"), "")]
+    assert R.celle_in_coda("Cassa 1.199,64 A 50,00") == [(D("1199.64"), "A"), (D("50.00"), "")]
+    assert R.celle_in_coda("Beni fino a € 516,46") == [(D("516.46"), "")]
+
+
+def test_la_colonna_della_voce_non_conta_fra_le_colonne_di_importi(monkeypatch):
+    """La struttura conta la colonna della voce fra le colonne di valori (tre ruoli), ma nessuna riga stampa piu' di
+    due importi: la prima colonna non porta importi e si toglie, cosi' il saldo corrente e' il primo importo (prima
+    ogni riga dava None e il documento non aveva foglie)."""
+    _senza_lettore(monkeypatch, [_riga_fisica(f"r{i}", f"Voce {i} {i}.100,00 {i}.000,00", [f"{i}100", f"{i}000"],
+                                              [380.0, 460.0]) for i in range(1, 5)])
+    righe = R.righe_da_pdf("x.pdf", None, ["variazione", "saldo_corrente", "saldo_precedente"])
+    assert [r.valore for r in righe] == [D("1100.00"), D("2100.00"), D("3100.00"), D("4100.00")]
+    # una colonna di saldo fra quelle in piu' non si toglie mai: la regola resta quella di sempre
+    righe = R.righe_da_pdf("x.pdf", None, ["saldo_precedente", "saldo_corrente", "variazione"])
+    assert [r.valore for r in righe] == [None] * 4
+
+
+def test_il_codice_del_conto_non_sposta_il_riferimento_della_colonna(monkeypatch):
+    """I codici dei conti letti come numeri («06001234561») stanno a sinistra: il riferimento della colonna dei saldi
+    li ignora, e «€ 516,46» nella descrizione, lontano dalla colonna, resta testo (prima il riferimento cadeva sui
+    codici e 516,46 diventava il saldo)."""
+    fisiche = [_riga_fisica(f"r{i}", f"0600123456{i} Conto {i} 1.0{i}0,00", [f"0600123456{i}", f"10{i}0"],
+                            [22.0, 256.0]) for i in range(1, 9)]
+    fisiche.append(_riga_fisica("rx", "06001234569 Beni fino a € 516,46 2.400,00",
+                                ["06001234569", "516.46", "2400"], [22.0, 168.0, 259.0]))
+    _senza_lettore(monkeypatch, fisiche)
+    righe = R.righe_da_pdf("x.pdf", None, ["saldo_finale"] * 4)
+    assert next(r for r in righe if r.id == "rx").valore == D("2400.00")
+
+
+def test_regola_colonna_certa():
+    assert R.regola_colonna_certa(["saldo_precedente", "dare", "avere", "saldo_finale"]) == {"n": 4, "k": 3}
+    assert R.regola_colonna_certa(["saldo_finale"] * 4) == {}       # quattro «saldo finale»: nessuna certa
+    assert R.regola_colonna_certa([]) == {}

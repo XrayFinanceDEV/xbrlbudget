@@ -113,12 +113,27 @@ def _dominante(doc: Documento, colonne: list[Colonna]) -> Colonna | None:
     return None
 
 
+class ColonnaNonDeterminata(ValueError):
+    """Il documento non dice quale colonna e' il periodo corrente: il lettore si ferma e lo dichiara, non indovina."""
+
+
 def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
-    """(corrente, precedente) fra le colonne di esercizio o di saldo; differenze e percentuali mai."""
+    """(corrente, precedente) fra le colonne di esercizio o di saldo; differenze e percentuali mai.
+
+    La corrente la dice il documento: la colonna di valori piu' recente per data (`colonne._corrente`), l'unica
+    colonna di valori, o l'unico periodo di una coppia parziali/totali. Fra piu' colonne datate con la stessa data
+    piu' recente, la prima di quelle (lo stesso periodo). Piu' periodi senza alcuna data, o colonne dare/avere senza
+    una colonna di saldo, sollevano `ColonnaNonDeterminata`: prima si prendeva la colonna piu' a sinistra, e il saldo
+    iniziale, il dare, la colonna «Dettaglio» o quella dei mastri diventavano l'esercizio corrente e il precedente
+    (dicembre 2026, `lettore-colonna-corrente-indovinata`)."""
     valori = [c for c in doc.colonne if c.ruolo in _RUOLI_VALORE]
     if any(c.lato == "L" for c in valori):     # contrapposte: le colonne di riferimento sono quelle di sinistra,
         valori = _piene(doc, [c for c in valori if c.lato == "L"])   # quelle di destra con `_colonna_della_riga`
     if not valori:
+        lati = sorted(c.indice + 1 for c in doc.colonne if c.ruolo in ("dare", "avere"))
+        if lati:
+            raise ColonnaNonDeterminata(f"colonna corrente non determinata: colonne dare/avere ({lati}) senza una "
+                                        "colonna di saldo")
         return None, None
     # Una coppia parziali -> totali (Q1) e' UN periodo: si legge sulla colonna dei totali, e i conti sui parziali
     # (`_cella`). La data puo' stare sopra una sola delle due: la colonna dei totali non e' mai il «precedente» dei
@@ -132,7 +147,7 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
         col = per_indice.get(totali, c)
         return col, membri, col.fine or next((per_indice[m].fine for m in membri if per_indice[m].fine), None)
 
-    corrente, membri_c, fine_c = periodo(next((c for c in valori if c.corrente), valori[0]))
+    corrente, membri_c, fine_c = periodo(_colonna_corrente(valori, periodo))
     altre, visti = [], set(membri_c)
     for c in valori:
         if c.ruolo != "esercizio" or c.indice in visti:
@@ -145,6 +160,26 @@ def colonne_utili(doc: Documento) -> tuple[int | None, int | None]:
     prima = [(c, f) for c, f in altre if f and fine_c and f < fine_c]
     precedente = max(prima, key=lambda x: x[1])[0] if prima else altre[0][0]
     return corrente.indice, precedente.indice
+
+
+def _colonna_corrente(valori: list[Colonna], periodo) -> Colonna:
+    """La colonna corrente che il documento dice (vedi `colonne_utili`), o `ColonnaNonDeterminata`."""
+    marcata = next((c for c in valori if c.corrente), None)
+    if marcata is not None:
+        return marcata
+    gruppi: dict[int, tuple[Colonna, object]] = {}      # un periodo (la colonna dei totali di una coppia) -> la prima
+    for c in valori:
+        col, _, fine = periodo(c)
+        gruppi.setdefault(col.indice, (c, fine))
+    if len(gruppi) == 1:
+        return valori[0]
+    datate = [(c, f) for c, f in gruppi.values() if f is not None]
+    if datate:
+        recente = max(f for _, f in datate)
+        return next(c for c, f in datate if f == recente)
+    raise ColonnaNonDeterminata(
+        f"colonna corrente non determinata: {len(gruppi)} colonne di valori senza data "
+        f"({', '.join(str(c.indice + 1) for c, _ in gruppi.values())}) e nessuna testata che ne dica il ruolo")
 
 
 # --------------------------------------------------------------------------------------

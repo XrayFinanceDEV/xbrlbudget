@@ -508,7 +508,15 @@ def _importa_modello(file_path: str, _det: dict, t0: float, *, ocr_text, analizz
         deterministici = (totali_stampati(file_path, regola=_regola_stampati) if _regola_stampati
                           else {"totale_attivo": None, "totale_passivo": None})
     else:
-        deterministici = totali_stampati(file_path)
+        # Nei modi di legge il primo numero dopo il marcatore e' quello giusto solo se il saldo sta nella prima
+        # colonna. Quando la struttura identifica una sola colonna del saldo e non e' la prima («Saldo iniziale ·
+        # Dare · Avere · Saldo finale», dicembre 2026, `totali-stampati-colonna-sbagliata`), si legge quella: il
+        # primo numero era il saldo iniziale. Le colonne dello SP prima, poi quelle del CE (stesso documento).
+        from importers.import_snello.righe import regola_colonna_certa
+        _regola_legge = (regola_colonna_certa(list(struttura.colonne_sp or []))
+                         or regola_colonna_certa(list(struttura.colonne_ce or [])))
+        deterministici = (totali_stampati(file_path, regola=_regola_legge) if _regola_legge.get("k")
+                          else totali_stampati(file_path))
     # Provenienza esplicita dei totali stampati: letti dal testo (entrambi) o no.
     _totali_dal_testo = all(deterministici.get(k) is not None for k in ("totale_attivo", "totale_passivo"))
 

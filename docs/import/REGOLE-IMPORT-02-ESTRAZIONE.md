@@ -552,6 +552,13 @@ Regole di lettura non ovvie:
   attivo circolante» era lo scostamento percentuale della riga seguente: i due totali stampati
   risultavano di pochi euro, «coerenti» fra loro, e ogni lettura giusta veniva misurata contro di
   loro.
+- **Un marcatore dentro una frase non è un totale stampato** (2026-12-22, giro di produzione di
+  dicembre, `totali_dichiarati._PROSA`): i due punti prima dell'importo e una parola subito dopo,
+  sulla stessa riga. Ogni bilancio micro ripete nella nota le soglie dell'art. 2435-ter («Totale
+  dell'attivo dello stato patrimoniale: 175.000 euro;»), e il più grande vinceva: al bilancio
+  sembrava mancare una parte dell'attivo. Il rigo di un totale stampato finisce coi suoi importi
+  («Totale attivo: 61.200» e «61.200 €» restano). Sui 133 PDF del giro cambia un solo file, quello.
+  `tests/test_totali_dichiarati_prosa.py`.
 
 ### La riconciliazione al dichiarato non muove massa
 
@@ -807,6 +814,20 @@ stampati. Decide quale dei due modi seguenti usare.
     variazioni delle rimanenze, incrementi o altri ricavi. È massa letta assegnata a un campo, cioè
     un fallback dichiarato, non un plug. Con le sotto-voci lette vale la regola sopra: il padre cade
     e contano le sotto-voci.
+  - **«C) Proventi e oneri finanziari» o «D) Rettifiche» stampati col solo netto vanno sulla voce del loro
+    verso** (`conti.da_coppie`, 2026-12-22, giro di produzione di dicembre). Il CE micro e abbreviato
+    stampa spesso solo il netto della sezione, senza 15-17 o 18-19: non c'è un campo per la sezione
+    intera, e il netto finiva in `non_mappati` con l'utile del CE spostato di tanto. Ora un netto
+    positivo va nei proventi (`ce14`) o nelle rivalutazioni (`ce17a`), uno negativo negli oneri
+    (`ce15`) o nelle svalutazioni (`ce17b`), e si dichiara in `diag["sezione_solo_netto"]`. È massa
+    letta a cui si dà un nome, non un tappo; con le voci della sezione lette contano loro.
+  - **La legenda nomina ogni voce che la tavola traduce** (`legenda.txt`, 2026-12-22). Mancavano
+    CE.B.9.d (trattamento di quiescenza), SPA.C.II.5 (crediti verso imprese sottoposte al controllo
+    delle controllanti), SPP.D.2 e SPP.D.11-bis: il modello non aveva un percorso da scrivere e
+    saltava la riga, senza che nemmeno `non_mappati` la vedesse.
+    `tests/test_snello_legenda_completa.py` cade se una voce degli artt. 2424-2425 che
+    `tavola.campo_di_legge` traduce non è nominata dalla legenda (lei, o una voce sopra di lei che
+    la tavola porta allo stesso campo).
   - **La stessa didascalia esclusa dal modello come totale torna voce A** (`conti.da_foglie`, 2026-11-23,
     budget_1772). Quando il modello marca «A) Valore della produzione» come totale (`X`) e nessuna sotto-voce
     A.x è stata letta, la riga è la voce A e segue la regola sopra; si dichiara in
@@ -987,6 +1008,63 @@ Due tabelle della nota dettagliano i debiti di uno schema abbreviato, che stampa
   debiti, ogni riga deve avere una natura nota, e le nature devono sommare al totale della tabella e a
   entro + oltre. Altrimenti la tabella non si applica e lo dichiara (`oltre_non_attribuibile` quando è l'oltre a
   non trovare una natura). Una tabella di scadenza per natura, quando c'è, vince.
+
+### Regole del giro di produzione di dicembre (2026-12-22) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, tutte coi loro test
+(`tests/test_schema_legge_generico_gestionali.py`, numeri inventati). Ognuna è stata provata sui
+133 PDF del giro: i 15 file verificati di questo lettore restano identici, salvo un saldo negativo
+di poche decine di euro spostato di lato (ultima voce sotto).
+
+- **La sigla col trattino davanti al totale non è la didascalia** (`_RE_TOTALE_CON_CODICE`):
+  «T - Totale passivo» è «Totale passivo». Prima cadeva come foglia ignota e il documento era
+  rifiutato (`didascalia_non_collocabile`).
+- **Le lettere che scompongono una riga si contano una volta sola**
+  (`_lettere_che_ripetono_la_riga`). Una riga senza enumeratore con importo («Varie altre riserve
+  20», «altri 70» sotto A.5, il raggruppamento «a/b/c) ammortamento …» andato a capo), seguita da
+  una corsa di lettere che parte da a) e la somma al centesimo in ogni colonna («a) altre riserve
+  19», «b) Arrotondamento all'euro 1»): le lettere sono la sua scomposizione. Si sommano la riga
+  **oppure** le lettere, mai entrambe; restano le lettere, che portano il dettaglio di legge. Se non
+  tornano al centesimo restano tutte, e decide il totale stampato.
+- **Il titolo pendente si chiude prima del totale della voce che lo contiene**
+  (`_titoli_con_totale`). «14) oneri diversi di gestione 40» seguita dalle sue lettere è un titolo
+  col totale pendente; «Totale costi della produzione», che nomina la voce B) aperta più in alto,
+  emette prima il totale del 14) e poi chiude B). Prima il totale del 14) usciva dopo, fuori dalla
+  sezione. Decide il nome (`_stesso_nome`): un totale che nomina una voce dentro il titolo lo lascia
+  aperto.
+- **Il codice completo della voce al posto dell'enumeratore** (`_codice_puntato`,
+  `_codici_puntati`): «B.I.3 Diritti di brevetto», «C.II.5-bis Crediti tributari», «A.VIII Utili
+  (perdite)», «B.9.a Salari», «C.16.d Proventi diversi», «D.4 Debiti verso banche». Si prende l'ultima
+  voce del codice nella forma di legge; le voci sopra di lei che il documento non stampa come riga
+  propria (il «9)» sopra «B.9.a», il «16)» sopra «C.16.d», l'«1)» sopra «B.III.1.d-bis») diventano
+  un'intestazione senza importi, così la lettera sta sotto la sua voce e non sotto la sezione. I
+  livelli devono scendere (sezione, romano, arabo, lettera), altrimenti non è un codice («E.ON»,
+  «A.s.d.»). «Totale B.I …» e «TOTALE C) …» perdono il codice dopo «Totale». Prima «B.I.3» diventava
+  «B) I.3» e il documento era rifiutato.
+- **«di cui esigibili oltre/entro l'esercizio successivo» sotto una voce con importo è la sua
+  scadenza** (`_di_cui_scadenza`): la voce diventa l'intestazione delle sue due scadenze, entro
+  (voce − quota) e oltre (la quota). Prima il «di cui» era sempre un memo e la quota oltre finiva a
+  breve, anche se la scadenza era una prova stampata (CLAUDE.md, «Debito senza scadenza dichiarata →
+  a breve»: qui è dichiarata). Sotto un totale il «di cui» resta un memo, e così quando la quota non
+  sta dentro la voce in ogni colonna col suo segno.
+- **Una data seguita dalla virgola in testata è una frase** (`_anni_intestazione`): «Situazione al
+  31/10/2026, con il bilancio al 31/12/2025» sopra le colonne dava l'anno della frase alla prima
+  colonna, e l'anno precedente si scartava come non consecutivo.
+- **Un saldo negativo passa all'altro lato, come nel lettore** (`_saldi_negativi_all_altro_lato`,
+  regole D2/D12/D15 del proprietario, le tabelle di `lettore.componi`): un debito di legge che esce
+  negativo («12) debiti tributari −150») è un credito (tributario, liquidità se verso banche,
+  altrimenti fra gli altri crediti), un credito negativo è un debito, le disponibilità liquide
+  negative un debito verso banche. Si sposta il campo che esce negativo, attivo e passivo salgono
+  della stessa massa e i totali stampati passati al cancello con loro; gli spostamenti si dichiarano
+  in `saldi_negativi`. Prima un debito negativo restava sul passivo (anche un `sp17b` negativo, cioè
+  un debito finanziario negativo dentro la PFN). Fra i 15 verificati cambia un solo file: imposte
+  anticipate stampate negative (poche decine di euro) passano agli altri debiti.
+
+**Non** portata in questo lettore: la regola D14 del lettore (imposte anticipate senza scadenza
+stampata oltre 12 mesi, `sp07f`). Questo lettore, come `xbrl_reso_parser`, le tiene in `sp06f`: due
+situazioni CEE dello stesso gestionale che prima adottava il lettore e ora adotta questo (il «T -
+Totale passivo» non le rifiuta più) passano da `sp07f` a `sp06f`. Estendere la D14 ai lettori di
+legge sposta nove file verificati: è una decisione del proprietario.
 
 ### Regole del lotto week-43 (2026-10-27) sulla lettura
 

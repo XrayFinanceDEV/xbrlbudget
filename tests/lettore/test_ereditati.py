@@ -28,6 +28,9 @@ ETICHETTE = [
     "TOTALI DEBITI ( D )", "di cui per leasing", "Descrizione", "Pagina 3 di 8", "Crediti verso clienti", "",
     "Ris. prima delle imposte", "Diff. tra valore e costi della produzione", "Totale rett. di valore",
     "Debiti verso fornitori di", "Altri ricavi e proventi,", "Ricavi delle vendite e", "Pag. 2", "Utente: admin",
+    "T - Totale passivo", "B.I.3 Diritti di brevetto", "C.II.5-bis Crediti tributari", "A.VIII Utili (perdite)",
+    "B.9.a Salari e stipendi", "Totale B.I Immobilizzazioni immateriali", "TOTALE C) PROVENTI E ONERI FINANZIARI",
+    "E.ON Energia", "A.s.d. Sportiva",
 ]
 
 TOKEN = ["1.234", "1.234.567", "123", "1.500.000,00", "-", "(1.234)", "31/12/2025", "31-12-2025", "01/01/25", "2025",
@@ -65,6 +68,15 @@ def _costante(copia, originale, nome, modulo):
 def test_deriva_forma_strutturale():
     _uguali(e.forma_strutturale, schema_legge_generico._forma_strutturale, ETICHETTE, "forma_strutturale",
             "schema_legge_generico")
+
+
+def test_deriva_codice_puntato():
+    _uguali(e._codice_puntato, schema_legge_generico._codice_puntato, ETICHETTE, "codice_puntato",
+            "schema_legge_generico")
+    _costante(e._RE_CODICE_PUNTATO, schema_legge_generico._RE_CODICE_PUNTATO, "RE_CODICE_PUNTATO",
+              "schema_legge_generico")
+    _costante(e._RE_TOTALE_CON_CODICE, schema_legge_generico._RE_TOTALE_CON_CODICE, "RE_TOTALE_CON_CODICE",
+              "schema_legge_generico")
 
 
 def test_deriva_intestazione():

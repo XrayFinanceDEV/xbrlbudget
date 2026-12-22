@@ -43,10 +43,18 @@ _RE_ARABO = re.compile(r"^(\d{1,2})\s*-?\s*(bis|ter|quater|quinquies)?\s*(?:[\)\
 # da importers/schema_legge_generico.py:_RE_LETTERA, main e3455d6
 _RE_LETTERA = re.compile(r"^([a-z])\s*-?\s*((?i:bis|ter))?(\d)?\s*\)\s*(.*)$")
 
-# da importers/schema_legge_generico.py:_RE_TOTALE_CON_CODICE, main e3455d6
+# da importers/schema_legge_generico.py:_RE_TOTALE_CON_CODICE, ramo fix/giro1d-lotto4 (2026-12-22)
 _RE_TOTALE_CON_CODICE = re.compile(
     r"^(?:[A-Z]|[IVX]+|\d{1,2}(?:-?(?:bis|ter|quater))?|[a-z]\d?(?:-?bis)?"
-    r"|[A-E\d][A-E\d+\-±/b ]*[+\-±][A-E\d+\-±/b ]*)\)?\s+(totale\b.*)$", re.I)
+    r"|[A-E\d][A-E\d+\-±/b ]*[+\-±][A-E\d+\-±/b ]*)(?:\)|\s*[\-–])?\s+(totale\b.*)$", re.I)
+
+# da importers/schema_legge_generico.py:_RE_CODICE_PUNTATO, ramo fix/giro1d-lotto4 (2026-12-22)
+_RE_CODICE_PUNTATO = re.compile(r"^([A-E])\.((?:[^\s.]+\.)*[^\s.]+)\s+(\S.*)$")
+
+# da importers/schema_legge_generico.py:_COMPONENTI_CODICE, ramo fix/giro1d-lotto4 (2026-12-22)
+_COMPONENTI_CODICE = (("R", re.compile(r"^(?:VIII|VII|VI|IV|IX|III|II|V|X|I)$")),
+                      ("N", re.compile(r"^\d{1,2}(?:-(?:bis|ter|quater))?$")),
+                      ("l", re.compile(r"^[a-z](?:-(?:bis|ter))?$")))
 
 # da importers/schema_legge_generico.py:_RE_FORMULA_PRIMA_IMPOSTE, main e3455d6
 _RE_FORMULA_PRIMA_IMPOSTE = re.compile(r"^a-b[+\-±]+c[+\-±]+d(?:[+\-±]+e)?\)?$")
@@ -100,7 +108,22 @@ def _scadenza_in_coda(testo: str) -> Optional[str]:
         return None
     return _scadenza(m.group(1) + " " + testo[m.end():])
 
-# da importers/schema_legge_generico.py:_forma, main e3455d6
+# da importers/schema_legge_generico.py:_codice_puntato, ramo fix/giro1d-lotto4 (2026-12-22)
+def _codice_puntato(didascalia: str) -> Optional[tuple[list[tuple[str, str]], str]]:
+    """([(tipo, chiave)] dalla sezione alla voce, testo) di "B.I.3 Diritti di brevetto", o None.
+    I livelli devono scendere (sezione, romano, arabo, lettera): altrimenti non e' un codice."""
+    m = _RE_CODICE_PUNTATO.match(didascalia.strip())
+    if not m:
+        return None
+    voci = [("L", m.group(1))]
+    for chiave in m.group(2).split("."):
+        tipo = next((t for t, rx in _COMPONENTI_CODICE if rx.match(chiave)), None)
+        if tipo is None or _RESO_LIVELLO[tipo] <= _RESO_LIVELLO[voci[-1][0]]:
+            return None
+        voci.append((tipo, chiave))
+    return voci, m.group(3)
+
+# da importers/schema_legge_generico.py:_forma, ramo fix/giro1d-lotto4 (2026-12-22)
 def _forma(didascalia: str) -> Optional[str]:
     """La didascalia nella forma che il cuore del lettore di legge capisce; None = da saltare."""
     t = _ricompatta_spaziato(didascalia.strip())
@@ -113,6 +136,14 @@ def _forma(didascalia: str) -> Optional[str]:
         return None
     if n.startswith("di cui"):
         return None             # memo dentro la voce sopra, gia' compreso nel suo importo
+    if _codice_puntato(t):
+        return t                # "B.I.3 Diritti ...": lo scioglie ``_codici_puntati``, che sa le voci aperte
+    m = re.match(r"^(?i:totale)\s+(?:[A-E](?:\.[^\s.]+)+|[A-E]\))\s+(?=\S)", t)
+    if m:
+        # "Totale B.I Immobilizzazioni immateriali", "TOTALE C) PROVENTI E ONERI FINANZIARI": il
+        # codice della voce dopo "Totale" non e' il nome; il totale si riconosce dall'importo
+        t = "Totale " + t[m.end():]
+        n = _norm(t)
     m = re.match(r"^(.{3,30}?)\s*totale\b", n)
     if m and _RE_FORMULA_PRIMA_IMPOSTE.match(m.group(1).replace(" ", "")):
         return "Risultato prima delle imposte"
@@ -165,11 +196,11 @@ def _forma(didascalia: str) -> Optional[str]:
         return _scadenza(t)
     return t
 
-# da importers/schema_legge_generico.py:_strutturale, main e3455d6
+# da importers/schema_legge_generico.py:_strutturale, ramo fix/giro1d-lotto4 (2026-12-22)
 def _strutturale(didascalia: str) -> bool:
     return bool(_reso_enumeratore(didascalia) or _reso_e_totale(didascalia)
                 or _reso_scadenza(didascalia) or _reso_calcolato(didascalia)
-                or didascalia in _RADICI)
+                or didascalia in _RADICI or _codice_puntato(didascalia))
 
 # da importers/schema_legge_generico.py:_forma_strutturale, main e3455d6
 def forma_strutturale(didascalia: str) -> bool:
@@ -246,6 +277,9 @@ _RESO_RE_GRUPPO = re.compile(
 
 # da importers/xbrl_reso_parser.py:_RE_CHIAVE, main e3455d6
 _RESO_RE_CHIAVE = re.compile(rf"({_RESO_ENUM_ARABO}|{_RESO_ENUM_LETTERA})\)")
+
+# da importers/xbrl_reso_parser.py:_LIVELLO, main e3455d6
+_RESO_LIVELLO = {"L": 1, "R": 2, "N": 3, "l": 4}
 
 # da importers/xbrl_reso_parser.py:_norm, main e3455d6
 def _reso_norm(testo: str) -> str:

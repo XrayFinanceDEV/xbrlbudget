@@ -44,6 +44,11 @@ _TB_PASSIVO_KEYS_NO_RESULT = [
 _DECL_NUM_RE = re.compile(
     r"-?(?:\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+,\d{2})"
 )
+# Un marcatore dentro una frase, non sul rigo di un prospetto: i due punti prima dell'importo e
+# una parola subito dopo, sulla stessa riga («Totale dell'attivo dello stato patrimoniale: 175.000
+# euro;», la soglia dell'art. 2435-ter che ogni bilancio micro ripete). Il rigo di un totale
+# stampato finisce con i suoi importi.
+_PROSA = re.compile(r"^[^\d\n]*:[ \t]*-?[\d.,]+[ \t]*[a-z]")
 
 def _valore_in_colonna(numeri: list, colonna: Optional[Dict[str, int]]) -> Optional[Decimal]:
     """Sceglie, fra i numeri trovati dopo un marcatore, quello della colonna che ``colonna``
@@ -138,6 +143,8 @@ def _declared_control_totals(file_path: str, text: Optional[str] = None,
                     if seguiti and hay[hit.end(): hit.end() + 40].lstrip(" \t").startswith(seguiti):
                         continue
                     window = hay[hit.end(): hit.end() + 80]
+                    if _PROSA.match(window):
+                        continue    # «Totale dell'attivo dello stato patrimoniale: 175.000 euro;»
                     if colonna is not None:
                         # Le colonne di UN rigo di controllo stanno tutte sulla sua stessa
                         # riga stampata: senza questo taglio, un'etichetta corta lascia la

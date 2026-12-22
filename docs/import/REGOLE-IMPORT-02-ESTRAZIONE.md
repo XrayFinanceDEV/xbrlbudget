@@ -808,7 +808,7 @@ stampati. Decide quale dei due modi seguenti usare.
     chiedeva il suffisso solo per le voci senza numero arabo, e budget_597, 664, 289 e 297
     salvavano a breve debiti che il documento dichiarava oltre l'esercizio: il foglio quadrava,
     CCN e current ratio no.
-    Dal 2026-12-22 lo controlla anche il codice (`conti.debiti_a_breve_senza_prova`): un debito che il modello mette
+    Nella lettura «a conti» dal 2026-12-22 lo controlla il codice (`conti.debiti_a_breve_senza_prova`): un debito che il modello mette
     oltre l'esercizio ci resta solo se lo dicono il conto o i suoi mastri; se dicono «entro», o se nessuna riga del
     documento dice «oltre», va a breve e si dichiara in `diag["debiti_a_breve"]`.
   - **Coppie ripetute** (`conti.da_coppie`). Si scarta solo la coppia identica (stesso percorso,

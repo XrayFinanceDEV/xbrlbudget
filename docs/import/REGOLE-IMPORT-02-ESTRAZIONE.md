@@ -552,6 +552,14 @@ Regole di lettura non ovvie:
   attivo circolante» era lo scostamento percentuale della riga seguente: i due totali stampati
   risultavano di pochi euro, «coerenti» fra loro, e ogni lettura giusta veniva misurata contro di
   loro.
+- **Anche nei modi di legge il totale si legge sulla colonna del saldo, quando non è la prima**
+  (dicembre 2026, `totali-stampati-colonna-sbagliata`). Sulle situazioni riclassificate a quattro colonne
+  («Saldo iniziale · Dare · Avere · Saldo finale») il primo numero dopo il marcatore è il saldo iniziale. Se la
+  struttura identifica **una sola** colonna del saldo e non è la prima (`righe.regola_colonna_certa`, prima sulle
+  colonne dello SP poi su quelle del CE; quattro «saldo_finale» non ne identificano nessuna), `import_snello`
+  passa la regola di colonna anche nei modi di legge; altrimenti la chiamata resta quella di sempre. La stessa
+  regola vale per l'intestazione di lato senza «Totale» («STATO PATRIMONIALE ATTIVO» seguita dagli importi,
+  sulla stessa riga o uno per riga, `_section_heading_total`): prima prendeva il primo numero anche con la regola.
 
 ### La riconciliazione al dichiarato non muove massa
 
@@ -1021,6 +1029,23 @@ Ognuna ha il suo test; le regressioni sono su 208 PDF diversi (`Test/` più il l
   la colonna datata più recente è il saldo corrente, «Diff.»/«variaz»/«scostam» sono variazioni,
   «%» percentuale (budget_1445: la vision dichiarava dare/avere su quattro colonne e il saldo
   ripiegava sull'ultimo importo, la Diff. Valore).
+- **Le celle si contano per posizione, non per numero di importi** (dicembre 2026,
+  `saldo-per-conteggio-colonne`, `righe.saldo`/`celle_in_coda`). Tre regole, ognuna con la sua prova:
+  - **«-» è una cella vuota** quando il documento lo dimostra: una riga chiude con un trattino al posto
+    dell'ultima cella, con tante celle quante colonne («Altre - -», `trattini_come_celle`). Allora «Merci -
+    900,00» su due colonne ha la corrente vuota, e 900,00 è dell'anno prima: contando i soli importi finiva
+    sulla corrente.
+  - **Un meno stampato a parte è il segno della sua cella** («- 4.000», la colonna dei segni) quando la
+    geometria del lettore riconosce i segni staccati e un totale stampato li conferma
+    (`meno_staccati_nel_documento`: forme «meno-staccato»/«meno-colonna» di `lettore.righe.leggi_pdf`), e letta
+    così la riga ha tante celle quante colonne. Senza quella prova un trattino che chiude la descrizione
+    («Ricavi art. 8 - 300,00») resta testo: un ricavo non diventa negativo.
+  - **La colonna della voce non è una colonna di importi**: se nessuna riga letta stampa più di m importi e la
+    struttura dice n > m colonne, le prime n − m si tolgono, purché nessuna sia un saldo e la colonna del saldo
+    resti fra le altre (`_senza_colonne_di_testo`; prima ogni riga dava None e il documento restava senza foglie).
+  - Il riferimento della colonna dei saldi (`_riferimenti_colonna`) ignora gli interi stampati senza
+    separatori, cioè i codici dei conti che il lettore fisico legge come numeri: con i codici a sinistra il
+    riferimento cadeva su di loro, e «€ 516,46» dentro la descrizione diventava il saldo della riga.
 
 - **Un segno fuori colonna si ribalta una volta sola** (`conti.da_foglie`, CE a due colonne:
   `-f.valore`, non `-abs(f.valore)`): una riga già negativa nella colonna opposta
@@ -1271,6 +1296,27 @@ adottato, o solleva, il percorso di §10 prosegue come prima; l'esito resta in
 report finisce nel DB) e la fonte di un import adottato è `deterministico:lettore`. Interruttore
 `IMPORT_LETTORE=0|false|no|off`: spento, nulla cambia rispetto a prima. Il contesto MinerU non arriva al percorso:
 il lettore gira sul solo PDF.
+
+**La colonna corrente la dice il documento, mai la posizione** (dicembre 2026, `lettore-colonna-corrente-indovinata`,
+`colonna-saldo-iniziale-come-corrente`, `colonna-dettaglio-scambiata-per-corrente`; `foglie.colonne_utili`,
+`colonne._ruolo_di_testata`). Senza date in testata il lettore prendeva la colonna più a sinistra come corrente e la
+seconda come precedente: il saldo iniziale, il dare, la colonna «Dettaglio» o quella dei mastri diventavano due
+esercizi. Ora:
+- le testate senza date con la didascalia a sinistra contano quando nominano una qualifica o entrambi i lati
+  (`_testata_di_ruoli`): «Saldo iniziale» è il saldo d'apertura (ruolo `iniziale`, mai un valore), «Saldo finale» è
+  la colonna dei valori (resta `esercizio`: il segno delle celle lo decide il documento, e una situazione
+  riclassificata stampa il passivo positivo), «Saldo dare»/«Saldo avere» sono i due lati dello stesso saldo, e
+  «Dettaglio» è la colonna delle sottovoci accanto alla colonna dello schema (ruolo `dettaglio`, mai sommata: le voci
+  la contano già). Una qualifica vale solo dalla testata più vicina sopra gli importi della colonna (una frase più in
+  alto, «... in dettaglio», non qualifica nulla), e su una testata senza date una parola che sporge oltre il bordo
+  destro della colonna è di un'altra colonna;
+- la valuta fra parentesi accanto a una data («31/10/2026 (€)») e i filetti «|» sono parole di testata: la data non
+  si perde più;
+- la corrente è la colonna di valori più recente per data, l'unica colonna di valori, o l'unico periodo di una coppia
+  parziali/totali; fra colonne con la stessa data più recente, la prima di quelle (lo stesso periodo). **Più periodi
+  senza alcuna data, o colonne dare/avere senza una colonna di saldo, fermano il lettore** con
+  `ColonnaNonDeterminata` («colonna corrente non determinata: …», in `report["lettore_percorso"]["errore"]`): il
+  percorso del modello prosegue come sempre, e il motivo resta dichiarato.
 
 **I passi, nell'ordine.**
 

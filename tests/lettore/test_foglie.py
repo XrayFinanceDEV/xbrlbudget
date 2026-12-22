@@ -5,7 +5,7 @@ from importers.lettore import leggi_pdf
 from importers.lettore.foglie import (_fine_finestra, _livelli_eco, _scorri, ancore, colonne_utili,
                                        foglie_contabili)
 from tests.lettore.pdf_sintetico import scrivi_pdf
-from tests.lettore.test_righe import _INTERI, _riempi
+from tests.lettore.test_righe import _INTERI, _a_destra, _riempi
 from tests.lettore.test_totali import _righe
 
 
@@ -112,7 +112,7 @@ def test_righe_della_nota_escluse(tmp_path):
 
 
 def _con_date(voci_dx=(), prima=True):
-    return [(50, 100, "STATO PATRIMONIALE"), (480, 118, "31/12/2025"), (560, 118, "31/12/2024")]
+    return [(50, 100, "STATO PATRIMONIALE"), _a_destra(480, 118, "31/12/2025"), _a_destra(560, 118, "31/12/2024")]
 
 
 def test_colonne_utili(tmp_path):
@@ -123,9 +123,30 @@ def test_colonne_utili(tmp_path):
     assert colonne_utili(solo) == (0, None)
 
 
+def test_colonne_senza_data_non_si_indovinano(tmp_path):
+    # due colonne di valori senza una data e senza una testata che ne dica il ruolo: la piu' a sinistra non e' la
+    # corrente per posizione (dicembre 2026: il saldo iniziale, il dare, la colonna «Dettaglio» lo diventavano)
+    import pytest
+    from importers.lettore.foglie import ColonnaNonDeterminata
+
+    doc = _doc(tmp_path, [(50, 100, "STATO PATRIMONIALE")] + _riempi(140, n=8))
+    with pytest.raises(ColonnaNonDeterminata, match="colonna corrente non determinata"):
+        colonne_utili(doc)
+
+
+def test_stessa_data_su_due_colonne_vale_la_prima_delle_piu_recenti(tmp_path):
+    # tre colonne, le prime due con la stessa data piu' recente (parziali e totali dello stesso periodo): la corrente
+    # e' una di quelle due, mai quella piu' vecchia stampata per prima
+    voci = [(50, 100, "STATO PATRIMONIALE"), _a_destra(400, 118, "31/12/2024"), _a_destra(480, 118, "31/12/2025"),
+            _a_destra(560, 118, "31/12/2025")] + _riempi(140, n=8, colonne=(400, 480, 560))
+    doc = _doc(tmp_path, voci)
+    corrente, precedente = colonne_utili(doc)
+    assert doc.colonne[corrente].fine.year == 2025 and doc.colonne[precedente].fine.year == 2024
+
+
 def test_differenza_e_percentuale_mai_scelte(tmp_path):
-    voci = [(50, 100, "STATO PATRIMONIALE"), (400, 118, "31/12/2025"), (480, 118, "31/12/2024"),
-            (560, 118, "Differenza")] + _riempi(140, n=8, colonne=(400, 480, 560))
+    voci = [(50, 100, "STATO PATRIMONIALE"), _a_destra(400, 118, "31/12/2025"), _a_destra(480, 118, "31/12/2024"),
+            _a_destra(560, 118, "Differenza")] + _riempi(140, n=8, colonne=(400, 480, 560))
     doc = _doc(tmp_path, voci)
     corrente, precedente = colonne_utili(doc)
     assert doc.colonne[corrente].ruolo == "esercizio" and doc.colonne[precedente].ruolo == "esercizio"
@@ -289,7 +310,8 @@ def _contrapposte_con_precedente():
           ("Fornitori Beta", "420,00", "411,00"), ("Mutuo banca", "520,00", "512,00"),
           ("Debiti tributari", "500,00", "493,00"), ("Debiti vari", "100,00", "93,00")]
     voci = [(40, 100, "STATO PATRIMONIALE"), (40, 120, "Attivo"), (310, 120, "Passivo"),
-            (200, 118, "31/12/2025"), (280, 118, "31/12/2024"), (480, 118, "31/12/2025"), (560, 118, "31/12/2024")]
+            _a_destra(200, 129, "31/12/2025"), _a_destra(280, 129, "31/12/2024"), _a_destra(480, 129, "31/12/2025"),
+            _a_destra(560, 129, "31/12/2024")]
     for k, ((a, c, p), (b, ic, ip)) in enumerate(zip(sx, dx)):
         y = 140 + 14 * k
         voci += [(40, y, a), (200, y, c), (280, y, p), (310, y, b), (480, y, ic), (560, y, ip)]
@@ -435,7 +457,7 @@ def test_lettera_dare_avere_dopo_il_saldo_decide_il_lato(tmp_path):
 
 def test_costi_stampati_col_meno_arrivano_positivi(tmp_path):
     # 1470: tutto il conto economico stampa i costi tra parentesi: e' la convenzione del documento (F3-1: segno normale)
-    voci = [(50, 100, "CONTO ECONOMICO")]
+    voci = [(50, 100, "CONTO ECONOMICO"), _a_destra(480, 112, "31/12/2025"), _a_destra(560, 112, "31/12/2024")]
     righe = [("A) Valore della produzione", None), ("1) Ricavi delle vendite e delle prestazioni", "9.000,00")]
     righe += [("B) Costi della produzione", None)] + [(f"7) Per servizi {k}", f"({(k + 1) * 100},00)".replace(
         "(100,00)", "(1.100,00)")) for k in range(6)]
@@ -476,7 +498,8 @@ def test_due_tabelle_affiancate_non_hanno_l_attivo_a_sinistra(tmp_path):
 # --- Task 2b, fix round 1 ------------------------------------------------------------------------------------------
 
 def _ce_con_costi(valori_costi, totale):
-    voci = [(50, 100, "CONTO ECONOMICO"), (50, 124, "B) Costi della produzione")]
+    voci = [(50, 100, "CONTO ECONOMICO"), (50, 124, "B) Costi della produzione"), _a_destra(480, 112, "31/12/2025"),
+            _a_destra(560, 112, "31/12/2024")]
     righe = [(f"7) Per servizi {k}", v) for k, v in enumerate(valori_costi)]
     righe.append(("Totale 7) Per servizi", totale))
     for k, (e, v) in enumerate(righe):

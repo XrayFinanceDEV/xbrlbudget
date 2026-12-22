@@ -62,10 +62,107 @@ def regola_colonna(ruoli: list[str]) -> dict:
     return {}
 
 
-def saldo(riga, regola: dict) -> Decimal | None:
+def regola_colonna_certa(ruoli: list[str]) -> dict:
+    """Come ``regola_colonna``, ma solo quando il ruolo del saldo compare una volta sola: quattro colonne tutte
+    «saldo_finale» non dicono quale delle quattro lo sia, e la prima (il saldo iniziale, dicembre 2026) non e' una
+    risposta."""
+    regola = regola_colonna(ruoli)
+    return regola if regola and ruoli.count(ruoli[regola["k"]]) == 1 else {}
+
+
+_TRATTINI = {"-", "–", "—"}
+
+
+def _e_importo(t: str) -> bool:
+    return bool(_AMT.match(t) or _MIGLIAIA.match(t))
+
+
+def celle_in_coda(testo: str, meno_staccato: bool = False) -> list[tuple[Decimal, str] | None]:
+    """Le celle stampate in coda alla riga, nell'ordine di stampa: un importo (valore, marcatore D/A) o None per un
+    trattino («-», la cella vuota di un prospetto). Ci si ferma alla prima parola che non e' un importo, un trattino,
+    un marcatore o una valuta: la descrizione. Con ``meno_staccato`` un trattino subito davanti a un importo senza
+    segno ne e' il meno, stampato a parte («- 4.000»: una cella sola, negativa)."""
+    toks = testo.replace("_", "").split()
+    celle: list[tuple[Decimal, str] | None] = []
+    i = len(toks) - 1
+    while i >= 0:
+        t = toks[i]
+        prima = toks[i - 1] if i else ""
+        if t in ("D", "A") and _e_importo(prima):
+            celle.append((_dec(prima), t))
+            i -= 2
+        elif _e_importo(t):
+            v = _dec(t)
+            if meno_staccato and i and prima in _TRATTINI and v > 0:
+                celle.append((-v, ""))
+                i -= 2
+            else:
+                celle.append((v, ""))
+                i -= 1
+        elif t in _TRATTINI:
+            celle.append(None)
+            i -= 1
+        elif t.lower().strip(".:") in _VALUTA:
+            i -= 1
+        else:
+            break
+    return celle[::-1]
+
+
+def trattini_come_celle(testi: list[str], regola: dict) -> bool:
+    """Il documento stampa «-» per una cella vuota: almeno una riga chiude con un trattino al posto dell'ultima cella,
+    con tante celle quante colonne («Altre - -»). Un meno staccato sta sempre davanti a un importo, mai in coda: senza
+    questa prova un trattino resta testo, come sempre."""
+    n = regola.get("n") if regola else None
+    if not n or n < 2:
+        return False
+    for t in testi:
+        coda = celle_in_coda(t)
+        if len(coda) == n and coda[-1] is None:
+            return True
+    return False
+
+
+def meno_staccati_nel_documento(file_path: str) -> bool:
+    """Il documento stampa il meno staccato dall'importo (una colonna di segni, «- 4.000»): lo decide la geometria del
+    lettore (`lettore.righe.leggi_pdf`, forme «meno-staccato»/«meno-colonna»), che tiene quella forma solo se un totale
+    stampato la conferma. Un trattino che chiude la descrizione («Ricavi art. 8 - 300,00») non e' un segno, e
+    senza questa prova un trattino resta testo, come sempre. Un errore di lettura vale «no»."""
+    try:
+        from importers.lettore.righe import leggi_pdf
+        return bool(leggi_pdf(file_path).profilo.negativi & {"meno-staccato", "meno-colonna"})
+    except Exception:  # noqa: BLE001 - nessuna prova, nessun segno
+        return False
+
+
+def saldo(riga, regola: dict, trattini: bool = False, meno_staccato: bool = False) -> Decimal | None:
+    """Il saldo della riga sulla colonna della ``regola``. Con ``trattini`` (il documento stampa «-» per la cella
+    vuota, `trattini_come_celle`) le celle si contano per posizione, trattini compresi: «Rimanenze - 1.500,00» con
+    due colonne ha la corrente vuota, e l'importo e' dell'anno precedente (prima il conteggio dei soli importi lo
+    portava sulla corrente).
+
+    Con ``meno_staccato`` (il documento stampa i segni a parte, `meno_staccati_nel_documento`) un trattino subito
+    davanti all'importo («- 4.000») e' il segno della sua cella quando, letto cosi', la riga ha tante celle quante
+    colonne: prima l'importo arrivava positivo. Il conteggio decide fra i due modi di leggere un trattino: «Merci -
+    900,00» su due colonne sono due celle (la corrente vuota), «Utile - 4.000» su una colonna sola e' una cella
+    negativa."""
     vs = importi(riga.text)
     if not vs:
         return None
+    coda = celle_in_coda(riga.text, meno_staccato=True) if regola and meno_staccato else []
+    if coda and len(coda) == regola["n"] and None not in coda and coda != celle_in_coda(riga.text):
+        v, m = coda[regola["k"]]
+        v = -abs(v) if m == "A" else v
+        return v.quantize(Decimal("0.01"))
+    if trattini and regola and len(vs) < regola["n"]:
+        coda = celle_in_coda(riga.text)
+        if len(coda) == regola["n"] and any(c is None for c in coda):
+            cella = coda[regola["k"]]
+            if cella is None:
+                return None
+            v, m = cella
+            v = -abs(v) if m == "A" else v
+            return v.quantize(Decimal("0.01"))
     if not regola:
         v, m = vs[-1]
     elif len(vs) == regola["n"]:
@@ -381,13 +478,22 @@ def _riferimenti_colonna(rows) -> dict[tuple, float]:
     saldi. Solo con abbastanza campioni."""
     xs: dict[tuple, list[float]] = defaultdict(list)
     for r in rows:
-        xs[(r.page, r.side)].extend(r.positions)
+        xs[(r.page, r.side)].extend(x for v, x in zip(r.amounts, r.positions) if not _intero_nudo(r, v))
     out = {}
     for chiave, v in xs.items():
         if len(v) >= _MIN_CAMPIONI_COLONNA:
             v = sorted(v)
             out[chiave] = v[len(v) // 4]
     return out
+
+
+def _intero_nudo(r, v: Decimal) -> bool:
+    """L'importo della riga fisica e' un intero stampato senza separatori («06001234561», il codice di un conto che il
+    lettore fisico legge come numero): non e' una cella della colonna dei saldi, e non ne sposta il riferimento (con
+    i codici a sinistra il 25esimo percentile cadeva sui codici, e «€ 516,46» dentro la descrizione restava un saldo:
+    dicembre 2026, `saldo-per-conteggio-colonne`)."""
+    return v == v.to_integral_value() and any(t.isdigit() and int(t) == abs(int(v))
+                                              for t in r.text.replace("_", "").split())
 
 
 def _valuta_davanti(toks: list[str], i: int) -> bool:
@@ -428,12 +534,37 @@ def _senza_importo_in_descrizione(r, riferimento: float | None) -> str:
     return r.text
 
 
+_RUOLI_DI_SALDO = {"saldo_corrente", "saldo_precedente", "saldo_finale", "saldo_non_rettificato"}
+
+
+def _senza_colonne_di_testo(regola: dict, ruoli: list[str], testi: list[str]) -> dict:
+    """I ruoli si contano solo sulle colonne di importi. Se nessuna riga letta stampa piu' di m < n importi, le prime
+    n - m colonne della struttura non portano importi (la colonna «Voce» presa per una colonna di valori, dicembre
+    2026): si tolgono, purche' nessuna sia un saldo e la colonna del saldo resti fra le altre. Altrimenti la regola
+    resta quella di sempre."""
+    if not regola:
+        return regola
+    n, k = regola["n"], regola["k"]
+    m = max((len(importi(t)) for t in testi), default=0)
+    togli = n - m
+    if m == 0 or togli <= 0 or k < togli or any(r in _RUOLI_DI_SALDO for r in ruoli[:togli]):
+        return regola
+    return {"n": m, "k": k - togli}
+
+
 def righe_da_pdf(file_path: str, pagine: set[int] | None, ruoli: list[str],
                  ocr_text: str | None = None) -> list[Riga]:
     from importers.detail_enrichment import collect_source_rows
     regola = regola_colonna(ruoli)
     out = []
     rows = collect_source_rows(file_path, ocr_text=ocr_text)
+    lette = [r for r in rows if not pagine or r.page in pagine]
+    regola = _senza_colonne_di_testo(regola, ruoli, [r.text for r in lette])
+    trattini = trattini_come_celle([r.text for r in lette], regola)
+    # la geometria del lettore si chiede solo se una riga ha un trattino subito davanti a un importo in coda
+    meno = bool(regola) and not ocr_text and any(
+        celle_in_coda(r.text, meno_staccato=True) != celle_in_coda(r.text) for r in lette) \
+        and meno_staccati_nel_documento(file_path)
     riferimenti = _riferimenti_colonna(rows)
     for r in rows:
         if pagine and r.page not in pagine:
@@ -447,7 +578,8 @@ def righe_da_pdf(file_path: str, pagine: set[int] | None, ruoli: list[str],
             continue
         in_colonna = _senza_importo_in_descrizione(r, riferimenti.get((r.page, r.side)))
         out.append(Riga(id=r.id, pagina=r.page, lato=r.side, testo=etichetta(r.text),
-                        valore=saldo(SimpleNamespace(text=in_colonna), regola), sezione=r.statement))
+                        valore=saldo(SimpleNamespace(text=in_colonna), regola, trattini, meno),
+                        sezione=r.statement))
     marca_totali(out)
     escludi_partitari(out)
     return out

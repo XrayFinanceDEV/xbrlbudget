@@ -215,6 +215,23 @@ def _declared_control_totals(file_path: str, text: Optional[str] = None,
         values = []
         for match in [*pattern.finditer(low), *stessa_riga.finditer(low)]:
             try:
+                if colonna:
+                    # con una regola di colonna la riga si legge sulla colonna del saldo, come i marcatori
+                    # «totale ...» (`_largest_after`): «STATO PATRIMONIALE ATTIVO» con saldo iniziale, dare,
+                    # avere e saldo finale stampava il saldo iniziale come totale (dicembre 2026). Le celle sono
+                    # gli importi della stessa riga o, nel testo che le mette una per riga, quelli delle righe di
+                    # soli importi che seguono l'intestazione
+                    celle = _DECL_NUM_RE.findall(low[match.start(1):match.end()])
+                    if match.re is pattern:
+                        for riga in low[match.end():].split("\n")[1:]:
+                            if not re.fullmatch(rf"[ \t]*{_DECL_NUM_RE.pattern}[ \t]*", riga):
+                                break
+                            celle.append(riga.strip())
+                    numeri = [Decimal(n.replace(".", "").replace(",", ".")) for n in celle]
+                    v = _valore_in_colonna(numeri, colonna)
+                    if v is not None:
+                        values.append(abs(v))
+                    continue
                 values.append(abs(Decimal(
                     match.group(1).replace(".", "").replace(",", ".")
                 )))

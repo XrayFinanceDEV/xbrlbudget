@@ -347,3 +347,59 @@ def test_scostamento_percentuale_con_un_decimale_non_e_un_esercizio():
              [D("50"), D("80"), D("-30"), D("-37.5")], [D("300"), D("300"), D("0"), D("0.0")]]
     assert _e_percentuale(righe, 3, 2, 1)
     assert not _e_percentuale(righe, 0, 2, 1)
+
+
+# --- Dicembre 2026: le testate che dicono il ruolo di una colonna senza una data -------------------------------------
+
+_C = [Decimal(v) for v in ("300.00", "120.00", "4000.00", "8.00", "900.00", "50.00")]
+_D = [Decimal(v) for v in ("2534.56", "1380.50", "102765.43", "19.30", "8500.00", "827.77")]
+
+
+def _quattro_colonne(testata):
+    bordi = [330, 410, 490, 570]
+    voci = [(20, 120, "ATTIVO")] + [_testata(x, 120, t) for x, t in zip(bordi, testata)]
+    return voci + _righe_dati(bordi, list(zip(_A, _B, _C, _D)))
+
+
+def test_saldo_iniziale_dare_avere_saldo_finale_sono_un_periodo_solo(tmp_path):
+    # «Saldo iniziale · Dare · Avere · Saldo finale» con la didascalia a sinistra: il saldo iniziale non e' l'esercizio
+    # precedente e il dare non e' la colonna corrente; il saldo finale e' l'unica colonna di valori
+    cols = _colonne(tmp_path, _quattro_colonne(["Saldo iniziale", "Dare", "Avere", "Saldo finale"]))
+    assert [c.ruolo for c in cols] == ["iniziale", "dare", "avere", "esercizio"]
+
+
+def test_saldo_dare_e_saldo_avere_sono_i_lati_dello_stesso_saldo(tmp_path):
+    voci = [(30, 120, "CONTO"), (70, 120, "DESCRIZIONE"), _testata(330, 120, "SALDO DARE"),
+            _testata(410, 120, "SALDO AVERE")]
+    voci += _righe_dati([330, 410], [(a, None) if k % 2 else (None, b) for k, (a, b) in enumerate(zip(_A, _B))]
+                        + list(zip(_C, [None] * 6)) + list(zip([None] * 6, _D)))
+    cols = _colonne(tmp_path, voci)
+    assert [c.ruolo for c in cols] == ["dare", "avere"]
+
+
+def test_dettaglio_accanto_alla_colonna_dell_anno(tmp_path):
+    # «Importi in unita' di euro · Dettaglio · 30.09.2026»: la colonna «Dettaglio» porta le sottovoci, l'anno e' l'altra
+    voci = [(20, 120, "Importi in unita' di euro"), _testata(460, 120, "Dettaglio"), _testata(535, 120, "30.09.2026")]
+    voci += _righe_dati([460, 535], [(a, None) if k % 2 else (None, b) for k, (a, b) in enumerate(zip(_A, _B))]
+                        + list(zip(_C, _D)))
+    cols = _colonne(tmp_path, voci)
+    assert [c.ruolo for c in cols] == ["dettaglio", "esercizio"]
+    assert cols[1].fine == date(2026, 9, 30)
+
+
+def test_una_frase_piu_in_alto_non_qualifica_la_colonna(tmp_path):
+    # «... in dettaglio» in una frase sopra la tabella, e la testata vera piu' vicina agli importi: conta la testata
+    voci = [(20, 60, "Stampa i clienti e i fornitori in"), _testata(330, 60, "dettaglio"),
+            _testata(330, 120, "Saldo"), _testata(570, 120, "Saldo")]
+    voci += _righe_dati([330, 410, 570], list(zip(_A, _B, _C)))
+    cols = _colonne(tmp_path, voci)
+    assert cols[0].ruolo != "dettaglio"
+
+
+def test_la_valuta_accanto_alla_data_e_testata(tmp_path):
+    # «Voce 31/10/2026 (€) 31/12/2025 (€)»: la valuta fra parentesi non toglie le date alle colonne
+    voci = [(50, 120, "Voce"), _testata(400, 120, "31/10/2026"), _testata(430, 120, "(EUR)"),
+            _testata(510, 120, "31/12/2025"), _testata(540, 120, "(EUR)")]
+    voci += _righe_dati([430, 540], list(zip(_A, _B)))
+    cols = _colonne(tmp_path, voci)
+    assert [c.fine for c in cols] == [date(2026, 10, 31), date(2025, 12, 31)]

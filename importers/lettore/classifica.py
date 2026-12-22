@@ -565,6 +565,51 @@ def spese_bancarie_nei_servizi(foglie: list[Foglia], classi: dict[str, Classe]) 
     return nuove, scelte
 
 
+_EFFETTI = re.compile(r"\bEFFETT[IO]\b|\bRICEVUT\w*\s+(?:BANC|S\.?\s?B\.?\s?F|SALVO)|\bRI\.?\s?BA\b")
+_MASTRO_CLIENTI = re.compile(r"\bCREDIT\w*\s+(?:V\S*\s*)?CLIENT")
+
+
+def effetti_fra_i_crediti(foglie: list[Foglia], classi: dict[str, Classe], ancore=()) -> tuple[dict[str, Classe], list[str]]:
+    """Effetti e ricevute bancarie presentati all'incasso o al salvo buon fine, che il modello ha messo fra le
+    disponibilita' liquide, sono crediti verso clienti: non sono ancora incassati, anche sotto un mastro «BANCHE S.B.F.»
+    (collaudo di dicembre 2026). Decide il nome dell'effetto o il mastro stampato, non la sigla: «Banca Alfa SBF» sotto
+    «CREDITI V/CLIENTI» e' un credito, fra i depositi bancari e' un conto di banca e resta liquidita'. Non tocca un conto che sta sotto un totale delle disponibilita' liquide
+    stampato per legge, dove il documento ha gia' deciso. Copie, scelte dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    nella_liquidita = {i for a in ancore if a.chiave == "sp09" for i in a.foglie}
+    for f in foglie:
+        k = classi.get(f.id)
+        if (k is None or k.fonte == "legale" or k.macro != "sp09" or f.id in nella_liquidita
+                or not (_EFFETTI.search(f.etichetta.upper())
+                        or (f.contesto and _MASTRO_CLIENTI.search(f.contesto[-1].upper())))):
+            continue
+        nuove[f.id] = replace(k, macro="sp06", dettaglio="sp06a")
+        scelte.append(f"effetti all'incasso fra i crediti: {f.id}")
+    return nuove, scelte
+
+
+_MASTRO_ACCONTI = re.compile(r"\bACCONTI\b|\bANTICIPI\s+DA\s+CLIENT")
+_NON_DAI_CLIENTI = re.compile(r"FORNITOR|TRIBUT|IMPOST|ERARIO|BANC|DIPENDENT")
+
+
+def acconti_fra_gli_altri_debiti(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
+    """Un conto che il documento stampa sotto il mastro degli acconti ricevuti (D.6 dell'art. 2424: «ACCONTI», «Anticipi
+    da clienti») e' fra gli altri debiti, mai fra i fornitori: il modello divideva fra i due i conti dello stesso mastro
+    (collaudo di dicembre 2026). Va dopo il dettaglio. Copie, scelte dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    for f in foglie:
+        k = classi.get(f.id)
+        if k is None or k.fonte == "legale" or k.rettifica or k.dettaglio not in ("sp16d", "sp17d"):
+            continue
+        titoli = [t.upper() for t in f.contesto]
+        if any(_MASTRO_ACCONTI.search(t) and not _NON_DAI_CLIENTI.search(t) for t in titoli):
+            nuove[f.id] = replace(k, dettaglio=k.macro + "g")
+            scelte.append(f"acconto da cliente fra gli altri debiti (mastro stampato): {f.id}")
+    return nuove, scelte
+
+
 def imposte_anticipate_oltre(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
     """Imposte anticipate senza scadenza stampata -> oltre 12 mesi (sp07f), regola D14 del proprietario
     (2026-10-28): per un credito la prudenza e' l'opposto dei debiti, e il percorso di legge «5-ter» non dice la

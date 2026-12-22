@@ -12,7 +12,6 @@ from importers.lettore.classifica import Classe
 from importers.lettore.colonne import Colonna
 from importers.lettore.componi import componi
 from importers.lettore.foglie import Ancora, Foglia, _versi_dai_titoli
-from importers.lettore.regole_proprietario import REGOLE_DETTAGLIO, REGOLE_MACRO
 from importers.lettore.righe import Riga, _unisci_colonne_rientrate
 from importers.lettore.sospetti import Conto, conti_sospetti
 from tests.lettore.test_totali import _documento
@@ -192,12 +191,37 @@ def test_riserve_utili_e_fondi_veri_non_sono_sospetti():
 
 
 # --------------------------------------------------------------------------------------
-# Regole sulla natura dei conti, nelle istruzioni al modello
+# Effetti all'incasso e acconti dei clienti
 # --------------------------------------------------------------------------------------
 
-def test_le_regole_su_sbf_e_acconti_sono_nelle_istruzioni():
-    assert "SBF" in {k for k, _ in REGOLE_MACRO}
-    assert {"SBF", "ACCONTI"} <= {k for k, _ in REGOLE_DETTAGLIO}
+def _conto_sp(id, nome, lato, *mastri):
+    return Foglia(id, nome, "", lato, "SP", D("10.00"), None, (), mastri=mastri)
+
+
+def test_gli_effetti_all_incasso_sono_crediti_e_la_banca_sbf_resta_liquidita():
+    from importers.lettore.classifica import effetti_fra_i_crediti
+    foglie = [_conto_sp("effetti", "Effetti SBF Banca Alfa", "L", "BANCHE S.B.F."),
+              _conto_sp("ricevute", "RICEVUTE BANCARIE", "L", "BANCHE"),
+              _conto_sp("banca", "BANCA ALFA SBF", "L", "DEPOSITI BANCARI"),
+              _conto_sp("mastro", "BANCA ALFA SBF", "L", "ATTIVITA'", "ALTRI CREDITI V/CLIENTI"),
+              _conto_sp("saldo", "Saldo effettivo di cassa", "L", "CASSA"),
+              _conto_sp("legge", "Effetti attivi", "L", "IV - Disponibilita' liquide")]
+    classi = {f.id: Classe("sp09", None, "modello") for f in foglie}
+    out, scelte = effetti_fra_i_crediti(foglie, classi, [Ancora("sp09", D("10.00"), "r", ("legge",))])
+    assert {k: (c.macro, c.dettaglio) for k, c in out.items() if c.macro != "sp09"} == {
+        "effetti": ("sp06", "sp06a"), "ricevute": ("sp06", "sp06a"), "mastro": ("sp06", "sp06a")} and len(scelte) == 3
+
+
+def test_i_conti_del_mastro_acconti_non_sono_mai_fornitori():
+    from importers.lettore.classifica import acconti_fra_gli_altri_debiti
+    foglie = [_conto_sp("a", "Rossi Mario", "R", "DEBITI", "Anticipi da clienti"),
+              _conto_sp("b", "CLIENTI C/CAPARRE", "R", "ACCONTI"),
+              _conto_sp("c", "Beta Srl", "R", "FORNITORI C/ACCONTI"), _conto_sp("d", "Gamma Srl", "R", "FORNITORI"),
+              _conto_sp("e", "Banca Alfa", "R", "ACCONTI")]
+    classi = {i: Classe("sp16", "sp16d", "modello") for i in "abcd"} | {"e": Classe("sp16", "sp16a", "modello")}
+    out, _ = acconti_fra_gli_altri_debiti(foglie, classi)
+    assert {k: c.dettaglio for k, c in out.items()} == {"a": "sp16g", "b": "sp16g", "c": "sp16d", "d": "sp16d",
+                                                         "e": "sp16a"}
 
 
 # --------------------------------------------------------------------------------------

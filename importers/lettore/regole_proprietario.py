@@ -52,10 +52,6 @@ REGOLE_MACRO: tuple[tuple[str, str], ...] = (
     ("D13", "Conti correnti, finanziamenti e crediti verso controllanti, controllate o collegate stampati fra le "
             "attivita' sono crediti (sp06)."),
     ("D16", "I crediti verso il factor per cessioni pro-solvendo sono crediti (sp06)."),
-    # collaudo di dicembre 2026: «Effetti SBF» sotto il mastro «BANCHE S.B.F.» finiva nelle disponibilita' liquide
-    ("SBF", "Effetti, ricevute bancarie e portafoglio presentati al salvo buon fine (SBF) o all'incasso, stampati fra "
-            "le attivita', sono crediti (sp06) anche sotto un mastro di banche: non sono ancora incassati. Il conto "
-            "corrente bancario resta fra le disponibilita' liquide (sp09)."),
     ("D4", "Ricavi per natura, non per mastro: ricavi delle vendite (ce01) l'attivita' tipica dell'impresa, anche "
            "se il gestionale la stampa fra gli altri ricavi; altri ricavi (ce04) il resto: locazioni non "
            "caratteristiche, plusvalenze, sopravvenienze attive, rimborsi, contributi e incentivi."),
@@ -101,10 +97,6 @@ REGOLE_DETTAGLIO: tuple[tuple[str, str], ...] = (
     ("R3-FINSOCI", "I debiti verso soci senza altra indicazione sono finanziamenti dei soci (altri finanziatori); un "
                    "conto che mescola soci e collaboratori resta fra gli altri debiti."),
     ("D16", "I crediti verso il factor per cessioni pro-solvendo sono crediti verso clienti."),
-    ("SBF", "Effetti, ricevute bancarie e portafoglio al salvo buon fine o all'incasso sono crediti verso clienti."),
-    # collaudo di dicembre 2026: i conti dello stesso mastro «ACCONTI» divisi fra fornitori e altri debiti
-    ("ACCONTI", "Acconti, anticipi e caparre ricevuti dai clienti, stampati fra le passivita' (D.6 dell'art. 2424), "
-                "sono altri debiti, mai debiti verso fornitori: vale per tutti i conti dello stesso mastro."),
     ("R3-CONTROPARTE", "Crediti diversi che non stampano la controparte restano altri crediti, anche se potrebbero "
                        "essere verso il gruppo."),
     ("P7", "Costi di ricerca, sviluppo e pubblicita' capitalizzati sono costi di sviluppo."),

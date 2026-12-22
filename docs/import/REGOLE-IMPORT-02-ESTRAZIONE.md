@@ -1911,14 +1911,7 @@ confronta le foglie documento per documento):
   barra, «>12 mesi», «<12 mesi». I totali stampati di crediti e debiti entro/oltre decidono più della regola di
   testo (`percorso._scadenze_contro_ancore`). Il modello non sceglie mai entro/oltre;
 - **regole del proprietario nelle istruzioni** (`importers/lettore/regole_proprietario.py`, interruttore
-  `IMPORT_REGOLE_NEL_PROMPT`, **acceso per default** dal 2026-11-11, `0` = prompt di prima): le regole di giudizio sulla natura (D3-D16, P5-P7, W4, R3-*, dal 2026-11-19 SAL: gli stati di avanzamento lavori fatturati sono ricavi delle vendite, `ce01`, non A.3; dal
-  2026-12-22 SBF: effetti e ricevute al salvo buon fine fra le attività sono crediti verso clienti, non liquidità, anche
-  sotto un mastro «BANCHE S.B.F.»; e ACCONTI: gli anticipi ricevuti dai clienti, D.6, sono altri debiti e mai fornitori,
-  tutti i conti dello stesso mastro allo stesso modo),
-  **la D9 ha anche il codice** (`classifica.spese_bancarie_nei_servizi`, 2026-12-22): un costo stampato sotto un mastro
-  di servizi che il modello ha messo negli oneri finanziari torna in `ce06`. Con la sola istruzione, sui PDF di dicembre
-  il modello la seguiva in un file sì e in uno no, a parità di mastro, e il MOL cambiava. Decide il mastro stampato,
-  non un elenco di nomi; restano `ce15` gli interessi e i conti sotto un titolo finanziario,
+  `IMPORT_REGOLE_NEL_PROMPT`, **acceso per default** dal 2026-11-11, `0` = prompt di prima): le regole di giudizio sulla natura (D3-D16, P5-P7, W4, R3-*, e dal 2026-11-19 SAL: gli stati di avanzamento lavori fatturati sono ricavi delle vendite, `ce01`, non A.3),
   una riga ciascuna, entrano nei prompt della macro-voce e dei dettagli; la frase sul saldo a lato invertito resta
   per un fornitore qualunque a saldo dare (altri crediti), mentre P6 vale per i conti che si dichiarano anticipo,
   acconto o caparra; un fondo svalutazione o rischi su crediti rettifica i crediti verso clienti, mai un fondo
@@ -1926,6 +1919,21 @@ confronta le foglie documento per documento):
   fra i fondi rischi: 1531); `ce18`/`ce19` escono dalle classi ammesse (D6); ogni riga
   porta anche il codice del conto, e la cache distingue due conti con lo stesso nome e codici diversi. Decisione del
   proprietario (2026-11-11): niente correzioni a parole chiave, la voce la sceglie il modello;
+- **Le regole che decide il codice, dopo il modello** (`classifica.py`, 2026-12-22). Tre regole non bastano
+  nelle istruzioni, perché **il modello non è stabile**: con le stesse domande, parola per parola, e temperatura zero, due
+  giri dello stesso giorno danno a qualche conto una voce diversa. I totali quadrano comunque, quindi nessun controllo lo
+  vede. Una regola che si legge dal testo stampato (il mastro del documento, il nome del conto) sta nel codice, dove la
+  risposta è sempre la stessa; e un confronto fra due giri non prova da solo che la causa sia la modifica appena fatta:
+  prima si confrontano le domande mandate al modello.
+  - `spese_bancarie_nei_servizi`: la D9 dal mastro stampato. Un costo sotto un mastro di servizi che il modello ha messo
+    negli oneri finanziari torna in `ce06`. Con la sola istruzione, a parità di mastro, il modello la seguiva in un file
+    sì e in uno no (13 file di dicembre), e il MOL cambiava. Restano `ce15` gli interessi e i conti sotto un titolo
+    finanziario.
+  - `effetti_fra_i_crediti`: effetti e ricevute bancarie all'incasso o al salvo buon fine messi in `sp09` vanno in
+    `sp06a`, e così un conto stampato sotto «Crediti v/clienti». Non decide la sigla SBF: «Banca Alfa SBF» fra i
+    depositi bancari è un conto di banca e resta liquidità.
+  - `acconti_fra_gli_altri_debiti`: i conti sotto il mastro degli acconti ricevuti (D.6) vanno in `sp16g`, mai fra i
+    fornitori.
 - **il lettore prima del parser delle situazioni contabili** (`IMPORT_LETTORE_PRIMA`, **acceso per default** dal
   2026-11-11, decisione del proprietario sulla misura qui sotto; `0` torna al parser prima): quando
   `situazione_contabile_parser` quadra, il percorso del lettore prova per primo, con lo stesso cancello; se non

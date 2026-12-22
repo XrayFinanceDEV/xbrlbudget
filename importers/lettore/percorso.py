@@ -21,7 +21,8 @@ from importers import llm_provider
 from importers.import_snello import percorsi
 from importers.lettore.celle import leggi_celle
 from importers.lettore.diagnosi import TOLLERANZA_ARROTONDAMENTO
-from importers.lettore.classifica import (classifica_dettagli, classifica_macro, imposte_anticipate_oltre, rivota,
+from importers.lettore.classifica import (acconti_fra_gli_altri_debiti, classifica_dettagli, classifica_macro,
+                                          effetti_fra_i_crediti, imposte_anticipate_oltre, rivota,
                                           scadenza_dei_crediti, scadenza_dei_debiti, spese_bancarie_nei_servizi)
 from importers.lettore.componi import (Composizione, componi, e_risultato, importo_sp, lato_sp,
                                        righe_di_questo_risultato, risultato_con_segno)
@@ -247,7 +248,8 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
     diag["scadenze"] += scadenze_crediti
     classi, diag["scadenze"] = _scadenze_contro_ancore(foglie_c, classi_del_modello, classi, anc_c, diag["scadenze"])
     classi, nei_servizi = spese_bancarie_nei_servizi(tutte, classi)      # D9: decide il mastro stampato
-    diag["scadenze"] += nei_servizi
+    classi, effetti = effetti_fra_i_crediti(tutte, classi, [*anc_c, *anc_p])
+    diag["scadenze"] += nei_servizi + effetti
     prima = conto["n"]
     classi = {k: replace(c) for k, c in classi.items()}      # il dettaglio scrive in posto: mai sugli oggetti del modello
     classifica_dettagli(tutte, classi, chiama_json=chiama, cache=cache)
@@ -255,7 +257,8 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
     if conto["rotto"]:
         return _modello_rotto()
     classi, anticipate = imposte_anticipate_oltre(tutte, classi)    # dopo il dettaglio: sp06f si sa solo ora
-    diag["scadenze"] += anticipate
+    classi, acconti = acconti_fra_gli_altri_debiti(tutte, classi)
+    diag["scadenze"] += anticipate + acconti
     comp = componi(foglie_c, classi, anc_c)
     bs, ce = _dati(comp)
 

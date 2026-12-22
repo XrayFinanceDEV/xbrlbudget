@@ -597,6 +597,33 @@
     },
     "irap": {
       "target": "ce20_imposte"
+    },
+    "materie prime conto esist iniziali": {
+      "target": "ce10_var_rimanenze_mat_prime"
+    },
+    "materie prime conto rimanenze finali": {
+      "target": "ce10_var_rimanenze_mat_prime"
+    },
+    "materie di cons conto esist iniziali": {
+      "target": "ce10_var_rimanenze_mat_prime"
+    },
+    "esist in merci": {
+      "target": "ce10_var_rimanenze_mat_prime"
+    },
+    "prod in corso di lav conto esist in": {
+      "target": "ce02_variazioni_rimanenze"
+    },
+    "prod in corso di lav conto rf": {
+      "target": "ce02_variazioni_rimanenze"
+    },
+    "prod fin conto esist iniziali": {
+      "target": "ce02_variazioni_rimanenze"
+    },
+    "rim iniz prodotti finiti": {
+      "target": "ce02_variazioni_rimanenze"
+    },
+    "rim fin prodotti finiti": {
+      "target": "ce02_variazioni_rimanenze"
     }
   },
   "_sides": "Una entry puo' essere {'attivo': {...}, 'passivo': {...}}: i conti ambigui (erario c/IVA, banche c/c, fornitori c/anticipi) cambiano natura secondo la COLONNA in cui il documento li stampa, mai secondo la descrizione."

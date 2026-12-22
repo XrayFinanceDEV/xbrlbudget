@@ -74,6 +74,16 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
             + '), che non e\' una voce valida. Si e\' salvato solo il totale di '
             + ', '.join(agg for agg, _ in solo_totale)
             + ', che resta quello stampato; ripartirlo in Rettifiche se serve il dettaglio.')
+    sospetti = diag.get('conti_sospetti')
+    if sospetti:
+        # un fondo ammortamento letto come riserva lascia tornare ogni totale (lettore/sospetti.py): si nomina
+        avvisi.append(
+            'CONTI DA CONTROLLARE NEL PASSIVO: '
+            + '; '.join(f"«{s['conto']}» €{_euro_it(Decimal(s['importo']))} è finito {_dove_sta(s['campo'])}, ma {s['motivo']}"
+                        for s in sospetti[:8])
+            + (f'; e altri {len(sospetti) - 8}' if len(sospetti) > 8 else '')
+            + '. I totali tornano lo stesso: se è un fondo, attivo e passivo sono gonfiati del suo importo. '
+              'Riclassificarlo in Rettifiche.')
     # SUP-18 (#68): le rimanenze contro il «Totale Rimanenze» stampato (import_snello.rimanenze_stampate)
     _anni = {'corrente': 'esercizio', 'precedente': 'esercizio precedente'}
     for anno, esito in (diag.get('rimanenze_stampate') or {}).items():
@@ -90,6 +100,11 @@ def _avvisi_fondi_snello(diag: dict) -> list[str]:
                 f'non tornano con il «Totale Rimanenze» stampato ({esito["totale_stampato"]} €). Nessun importo '
                 f'e\' stato spostato - controllare C.I e C.III in Rettifiche.')
     return avvisi
+
+
+def _dove_sta(campo: str) -> str:
+    return 'fra i fondi per rischi e oneri' if campo.startswith('sp14') else 'nel patrimonio netto'
+
 
 # Le immobilizzazioni che un documento puo' stampare negative, con la causa abituale (decisioni del proprietario
 # 2026-12-22): in B.I/B.II il fondo ammortamento oltre il costo, in B.III un saldo avere.
@@ -227,7 +242,7 @@ def _avviso_documento_contraddittorio(c: dict) -> str:
              f"{'stampata' if r < 0 else 'stampato'} fuori dal passivo")
     resto = ("" if abs(c["residuo"]) <= _TOLLERANZA_DOCUMENTO else
              f" Restano €{_euro_it(abs(c['residuo']))} di sbilancio che il documento non spiega: verificarli.")
-    return (f"{_UNBALANCED_WARNING_PREFIX}: il documento non quadra da solo (bilancio squadrato di partenza): stampa un "
+    return (f"{_INIZIO_DOCUMENTO_CONTRADDITTORIO} (bilancio squadrato di partenza): stampa un "
             f"totale attivo di €{_euro_it(c['attivo'])} e un totale passivo di €{_euro_it(c['passivo'])}{fuori}, "
             f"una differenza di €{_euro_it(abs(c['differenza']))} che lo stato patrimoniale letto riproduce (spesso e' "
             f"il patrimonio netto che il documento non stampa, come in una ditta individuale).{resto} Il bilancio e' "
@@ -375,6 +390,8 @@ class PDFImportError(Exception):
     pass
 
 _UNBALANCED_WARNING_PREFIX = "BILANCIO SBILANCIATO"
+_INIZIO_DOCUMENTO_CONTRADDITTORIO = f"{_UNBALANCED_WARNING_PREFIX}: il documento non quadra da solo"
+_INIZIO_OLTRE_SOGLIA = f"{_UNBALANCED_WARNING_PREFIX}: l'importatore resta oltre soglia"
 
 # Sbilancio che una scansione letta dall'OCR puo' avere ed essere importata con avviso:
 # oltre, l'OCR ha perso colonne o totali (decisione del proprietario, 2026-10-14).
@@ -541,11 +558,84 @@ def _snello_squadrato_reason(report: Dict[str, Any]) -> str:
                    "puoi inserirlo in Rettifiche."
                    if report.get("precedente") == "non_letto_dalla_lettura_deterministica" else "")
     return (
-        f"{_UNBALANCED_WARNING_PREFIX}: l'importatore resta oltre soglia dopo "
+        f"{_INIZIO_OLTRE_SOGLIA} dopo "
         f"l'unica rilettura (scarto Attivo/Passivo {_fmt('scarto_sp')}, scarto CE/SP "
         f"{_fmt('scarto_ce')}, scarto sui totali stampati dal documento "
         f"{_fmt('scarto_stampati')}). {_UNBALANCED_WARNING_SUFFIX}{_precedente}"
     )
+
+# Fino a qui lo scarto e' arrotondamento o una riga di pochi euro, la tolleranza del proprietario (2026-10-03).
+_SCARTO_SUI_TOTALI_STAMPATI = Decimal("10")
+
+
+def avviso_totali_non_raggiunti(file_path: str, report: Dict[str, Any], utile_letto) -> Optional[str]:
+    """I conti elencati non arrivano ai totali che il documento stampa: quale lato, di quanto (PDF e5b4db60, un
+    elenco riscritto a mano in un foglio di calcolo a cui mancano righe). L'avviso generico dava solo la somma degli
+    scarti, e chi corregge in Rettifiche non sapeva dove cercare. Diagnosi pura, dal testo del documento, nessun
+    importo cambia. Si parla solo su prove concordi:
+    - conto economico: il documento stampa totale costi, totale ricavi e un risultato che e' la loro differenza, e le
+      voci lette danno un altro risultato. Costi uguali ai ricavi sono i totali a pareggio, e non dicono nulla;
+    - stato patrimoniale: la somma dei conti di un lato (``diag.grezzo_sp``) manca il suo totale mentre l'altro lato
+      lo rifa': le due somme sono allora confrontabili coi totali stampati."""
+    try:
+        from importers.pdf_extractor_llm import _declared_control_totals
+        t = {k: (None if v is None else Decimal(v)) for k, v in _declared_control_totals(file_path).items()}
+    except Exception:
+        return None
+    frasi = []
+    grezzo = ((report or {}).get("diag") or {}).get("grezzo_sp") or {}
+    if set(grezzo) == {"L", "R"} and t.get("attivo") is not None and t.get("passivo") is not None:
+        scarti = {"attivo": (t["attivo"], Decimal(grezzo["L"])), "passivo": (t["passivo"], Decimal(grezzo["R"]))}
+        fuori = [k for k, (st, letto) in scarti.items() if abs(st - letto) > _SCARTO_SUI_TOTALI_STAMPATI]
+        if len(fuori) == 1:
+            st, letto = scarti[fuori[0]]
+            frasi.append(f"nel {fuori[0]} i conti elencati sommano a €{_euro_it(letto)} contro un totale stampato di "
+                         f"€{_euro_it(st)} (€{_euro_it(abs(st - letto))} {'in meno' if letto < st else 'in più'})")
+    costi, ricavi = t.get("costi"), t.get("ricavi")
+    if costi is not None and ricavi is not None and costi != ricavi and utile_letto is not None:
+        stampato, letto = ricavi - costi, Decimal(str(utile_letto))
+        nome = t.get("utile") if stampato > 0 else (None if t.get("perdita") is None else -t["perdita"])
+        if nome is not None and abs(nome - stampato) <= _TOLLERANZA_DOCUMENTO \
+                and abs(letto - stampato) > _SCARTO_SUI_TOTALI_STAMPATI:
+            frasi.append(f"nel conto economico il documento stampa costi per €{_euro_it(costi)} e ricavi per "
+                         f"€{_euro_it(ricavi)}, cioè {'un utile' if stampato > 0 else 'una perdita'} di "
+                         f"€{_euro_it(abs(stampato))}, mentre le voci lette danno "
+                         f"{'un utile' if letto >= 0 else 'una perdita'} di €{_euro_it(abs(letto))} "
+                         f"(differenza €{_euro_it(abs(letto - stampato))})")
+    if not frasi:
+        return None
+    return (f"TOTALI STAMPATI NON RAGGIUNTI: {'; '.join(frasi)}. Nel documento mancano delle righe, o qualche riga non "
+            "è stata letta: aggiungerle in Rettifiche.")
+
+
+_PREFISSO_NON_QUADRATO = "BILANCIO NON QUADRATO: attivo "
+_RE_DIFFERENZA_DETTA = re.compile(r"\((?:sbilancio|diff) -?([\d.]+,\d{2})\)$")
+
+
+def unifica_avvisi_sbilancio(warnings: list[str]) -> list[str]:
+    """Uno sbilancio del documento, un avviso. Quando i totali stampati non quadrano da soli, lo stesso scarto arrivava
+    all'utente tre volte: dall'importatore («resta oltre soglia dopo l'unica rilettura»), dalla quadratura («BILANCIO
+    NON QUADRATO: attivo ... != passivo ...», «Utile CE ... != sp13 ...») e dal confronto coi totali stampati («il
+    documento non quadra da solo»), che e' il solo a dire di chi e' lo sbilancio e a citare i numeri del documento.
+    Quella frase prende il posto dell'altra dell'importatore, e le righe della quadratura cadono quando la loro
+    differenza e' gia' scritta li'; con una differenza diversa dicono altro, e restano. Senza la frase del documento
+    non si tocca nulla: la riga della quadratura e' allora la sola che dice quanto valgono attivo e passivo."""
+    documento = next((w for w in warnings if w.startswith(_INIZIO_DOCUMENTO_CONTRADDITTORIO)), None)
+    if documento is None:
+        return warnings
+    out = list(warnings)
+    importatore = next((w for w in out if w.startswith(_INIZIO_OLTRE_SOGLIA)), None)
+    if importatore is not None:
+        out.remove(documento)
+        out[out.index(importatore)] = documento
+
+    def ridetto(w: str) -> bool:
+        if not w.startswith((_PREFISSO_NON_QUADRATO, "Utile CE ")):
+            return False
+        m = _RE_DIFFERENZA_DETTA.search(w)
+        return bool(m) and bool(re.search(rf"(?<![\d.]){re.escape(m.group(1))}(?!\d)", documento))
+    return [w for w in out if not ridetto(w)]
+
 
 def _classify_balance_failure(
     balance_sheet_data: Dict[str, Decimal],

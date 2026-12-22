@@ -381,7 +381,62 @@ def _ancora_della_macro_per_ultima(ancore: list[Ancora]) -> list[Ancora]:
     return [a for a in ancore if not any(a is u for u in ultime)] + ultime
 
 
+# Le righe con cui uno schema stampato all'euro chiude i propri arrotondamenti: la riserva da arrotondamento all'unita'
+# di euro (art. 2423 c.c.), stampata intera fra le altre riserve e senza un conto, e la «differenza di arrotondamento
+# all'EURO» del conto economico. «Arrotondamenti attivi» e' invece un conto vero.
+_ARROTONDAMENTO_ALL_EURO = re.compile(r"arrotondament\w*\b.*\b(?:euro|unit)", re.I)
+_ALTRE_RISERVE = re.compile(r"\baltre riserve\b", re.I)
+_MASSIMO_ARROTONDAMENTO = Decimal(10)      # il tetto dei totali stampati all'unita' (totali.py, `_TOL_ALTRE_RISERVE`)
+
+
+def _dell_arrotondamento(f: Foglia) -> bool:
+    if not f.importo or abs(f.importo) > _MASSIMO_ARROTONDAMENTO or f.importo != f.importo.to_integral_value():
+        return False
+    return bool(_ARROTONDAMENTO_ALL_EURO.search(f.etichetta)
+                or (f.sezione == "SP" and not f.codice and _ALTRE_RISERVE.search(f.etichetta)))
+
+
+def _senza_arrotondamenti(foglie: list[Foglia], classi: dict[str, Classe],
+                          ancore: list[Ancora]) -> tuple[list[Foglia], list[str]] | None:
+    """Lo schema stampa le voci all'euro sopra i conti al centesimo. I conti quadrano fra loro al centesimo; le voci no,
+    e lo schema chiude lo scarto con righe sue (`_dell_arrotondamento`) o con un risultato arrotondato: composte
+    insieme ai conti lasciano uno sbilancio di pochi euro che il documento non ha. Se i conti, tolte quelle righe,
+    danno attivo = passivo + utile del CE al centesimo, valgono i conti: (foglie senza quelle righe, dichiarazioni).
+    None se il risultato stampato non e' intero o dista piu' dell'arrotondamento, se nello stato patrimoniale c'e' una
+    riga del risultato che non e' quello del periodo, o se la prova non torna: allora decide `componi`, come sempre."""
+    stampato = next((a.importo for a in ancore if a.chiave == "utile"), None)
+    if stampato is None or stampato != stampato.to_integral_value():
+        return None
+    if not any(f.sezione == "CE" and f.importo for f in foglie):
+        return None
+    tolte = [f for f in foglie if _dell_arrotondamento(f)]
+    for via in ([], tolte) if tolte else ([],):
+        fuori = {f.id for f in via}
+        conti = [f for f in foglie if f.id not in fuori]
+        prova = _componi(conti, classi, [], chiusura=False)
+        if prova.sbilancio or prova.sp13_da != "ce" or prova.senza_classe:
+            continue
+        utile = prova.bs.get("sp13_utile_perdita", _ZERO)
+        if abs(utile - stampato) > TOLLERANZA_ARROTONDAMENTO or utile == utile.to_integral_value():
+            continue
+        return conti, [f"arrotondamento all'euro dello schema, i conti quadrano al centesimo senza: {f.id}"
+                       for f in via]
+    return None
+
+
 def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora]) -> Composizione:
+    al_centesimo = _senza_arrotondamenti(foglie, classi, ancore)
+    if al_centesimo is None:
+        return _componi(foglie, classi, ancore)
+    conti, dichiarate = al_centesimo
+    comp = _componi(conti, classi, ancore, chiusura=False)
+    comp.scelte += dichiarate
+    return comp
+
+
+def _componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora], *,
+             chiusura: bool = True) -> Composizione:
+    """`chiusura=False`: nessuna chiusura d'arrotondamento, il risultato e' quello dei conti al centesimo."""
     importi: dict[str, Decimal] = {}
     senza_classe = _ZERO
     scelte: list[str] = []
@@ -441,7 +496,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
     ha_ce = any(f.sezione == "CE" and f.importo for f in foglie)
     # utile stampato contro utile del CE: chiude sul secchio del lato che manca
     stampato = next((a.importo for a in ancore if a.chiave == "utile"), None)
-    if stampato is not None and ha_ce:
+    if stampato is not None and ha_ce and chiusura:
         d = stampato - _utile(ce)
         if _ZERO < abs(d) <= soglia:
             # utile stampato piu' alto: mancano ricavi; piu' basso: mancano costi
@@ -470,7 +525,7 @@ def componi(foglie: list[Foglia], classi: dict[str, Classe], ancore: list[Ancora
 
     att, pas = _totali(bs)
     gap = att - pas
-    if _ZERO < abs(gap) <= soglia:
+    if chiusura and _ZERO < abs(gap) <= soglia:
         if gap > 0:
             chiudi(tavola.altri_di("sp16"), gap)      # manca passivo
         else:

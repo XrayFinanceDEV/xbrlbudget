@@ -438,12 +438,31 @@ def _meno_rientrato(serie: _Serie, membri: list[int], i: int) -> bool:
     suo figlio (un conto a 85 non e' il totale della voce a 34 che lo segue). Vale solo per un totale stampato prima
     del figlio: un mastro che chiude i suoi conti sta spesso piu' a destra di loro («8.02» dopo «802002»), e il
     rientro di una riga di controllo («Totale X:» allineato a destra) non dice nulla. Un gruppo vero non ha questo
-    limite: le foglie col prefisso «Passivo» a 72 sono figlie della voce a 117 (1426)."""
+    limite: le foglie col prefisso «Passivo» a 72 sono figlie della voce a 117 (1426). E non vale dove i gruppi veri
+    dello stesso prospetto hanno gia' mostrato quella impaginazione (`_titoli_centrati`)."""
     totale = serie.righe[i]
     if totale.x is None or serie.controllo[i] or membri[0] < i:
         return False
-    return any(serie.valori[m] and _x_del_figlio(serie.righe[m]) is not None
-               and _x_del_figlio(serie.righe[m]) < totale.x - _SCALINO for m in membri)
+    a_sinistra = [m for m in membri if serie.valori[m] and _x_del_figlio(serie.righe[m]) is not None
+                  and _x_del_figlio(serie.righe[m]) < totale.x - _SCALINO]
+    return bool(a_sinistra) and not all(_titoli_centrati(serie, i, m) for m in a_sinistra)
+
+
+def _titoli_centrati(serie: _Serie, i: int, m: int) -> bool:
+    """Il gestionale stampa i mastri centrati («COSTI PER SERVIZI» a 49) e i loro sotto-mastri al margine (a 18): lo
+    provano almeno due gruppi veri della stessa colonna, col totale al rientro di `i` e tutti i figli al rientro di
+    `m`. Allora anche il mastro con un solo sotto-mastro ne e' il padre, non un conto accanto a lui contato due volte."""
+    x_totale, x_figlio = serie.righe[i].x, _x_del_figlio(serie.righe[m])
+    prove = 0
+    for t, figli in serie.figli.items():
+        pieni = [f for f in figli if serie.valori[f]]
+        if t == i or serie.controllo[t] or len(pieni) < 2 or min(pieni) < t:
+            continue
+        x = serie.righe[t].x
+        prove += (x is not None and abs(x - x_totale) <= _TOL_RIENTRO
+                  and all(_x_del_figlio(serie.righe[f]) is not None
+                          and abs(_x_del_figlio(serie.righe[f]) - x_figlio) <= _TOL_RIENTRO for f in pieni))
+    return prove >= 2
 
 
 def _x_del_figlio(r: Riga) -> float | None:
@@ -717,7 +736,10 @@ def _coppie_parziali_totali(doc: Documento, tutte: list[_Serie]) -> None:
             if serie.risultato[i]:
                 continue
             consumati[serie.colonna].update(id(serie.righe[m]) for m in membri)
-    propri = {(id(serie.righe[i]), serie.colonna) for serie in tutte for i in serie.figli}
+    # la catena voce -> «Totale» della stessa voce stampato sotto («altri 4», il conto a centesimi 4,27, «Totale altri
+    # ricavi e proventi 4») e' una ripetizione, non il suo dettaglio: la voce cerca comunque i suoi conti fra i parziali
+    propri = {(id(serie.righe[i]), serie.colonna) for serie in tutte for i, membri in serie.figli.items()
+              if not _ripetuta_dal_totale_sotto(serie, i, membri)}
     gruppi: dict[tuple[str, str], list[Riga]] = defaultdict(list)
     for r in doc.righe:
         if r.parte == "prospetto":
@@ -736,6 +758,13 @@ def _coppie_parziali_totali(doc: Documento, tutte: list[_Serie]) -> None:
             t.figli[parziali] = tuple(m.id for m in membri)
             if verso == -1:
                 t.verso[parziali] = -1
+
+
+def _ripetuta_dal_totale_sotto(serie: _Serie, i: int, membri: list[int]) -> bool:
+    """Il solo figlio con un importo e' una riga di controllo stampata sotto la voce, che ne ripete l'importo."""
+    pieni = [m for m in membri if serie.valori[m]]
+    return (len(pieni) == 1 and pieni[0] > i and serie.controllo[pieni[0]] and not serie.controllo[i]
+            and _di_controllo(serie.righe[pieni[0]]))
 
 
 # Il titolo di una voce: un codice, o la numerazione di legge («1.B.1.4 …», «b)», «5)», «II -»). Un sottotitolo senza

@@ -166,6 +166,12 @@ _RISULTATO_PRECEDENTE = re.compile(
     r"\b(?:DIFFERENZ[AE]|UTIL[EI]|PERDIT[AE]|RISULTAT[OI]|AVANZO|DISAVANZO)\b.*\bESERC\w*\.?\s+PRECEDENT")
 
 
+# Un fondo che svaluta il magazzino («FONDO SVALUTAZIONE MAGAZZINO», «F.DO OBSOLESCENZA RIMANENZE») stampato nel passivo
+# rettifica le rimanenze (C.I). Fra le rettifiche proposte al modello non c'e', e il modello lo toglieva dalle
+# immobilizzazioni materiali: totali giusti, rimanenze e immobilizzazioni sbagliate (ba03f444, dicembre 2026).
+_FONDO_MAGAZZINO = re.compile(rf"{_TESTA_FONDO}.*(?:\bSVAL|\bOBSOL|\bDEPREZZ).*(?:MAGAZZ|RIMANENZ|\bMERCI\b|SCORTE)")
+
+
 def _da_regola(f: Foglia) -> Classe | None:
     """La classe che il nome decide senza modello: il risultato di un esercizio precedente nello SP (sp12g), dal
     passivo come conto del netto, dall'attivo come netto in diminuzione. Il lato resta quello della colonna.
@@ -174,7 +180,11 @@ def _da_regola(f: Foglia) -> Classe | None:
     if (f.sezione == "SP" and _lato_colonna(f) == "R" and "sp03.F" in tavola.rettifiche_ammesse("R")
             and variazione_fondo_senza_famiglia(f.etichetta or "")):
         return _classe("sp03.F", "regola")
-    if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search((f.etichetta or "").upper()):
+    nome = (f.etichetta or "").upper()
+    if f.sezione == "SP" and _lato_colonna(f) == "R" and _FONDO_MAGAZZINO.search(nome):
+        dettaglio = "sp05a" if "MATERIE" in nome else "sp05d" if re.search(r"PRODOTTI\s+FINITI|\bMERCI\b", nome) else None
+        return Classe("sp05", dettaglio, "regola", rettifica="SPA.C.I.F")
+    if f.sezione != "SP" or not _RISULTATO_PRECEDENTE.search(nome):
         return None
     lato = _lato_colonna(f)
     if lato == "R" and "sp12" in _ammesse(f):
@@ -459,13 +469,16 @@ def classifica_dettagli(foglie: list[Foglia], classi: dict[str, Classe], *, chia
 # nell'altra): la scadenza la decide il testo, non lui.
 # «ESERC.» abbreviato e «L'ESERC. SU» troncato dalla colonna (budget_700, P1.1 di OMNI): «OLTRE ESERC. SUCC.» era muto
 # «MUTUO IPOT.123 ES.OLTRE ES» (1705): «ES» in coda e' l'esercizio, troncato
-_PERIODO = r"(?:I\s*)?(?:12\s*M|L\W?\s*(?:ANNO|ESERC)|ES(?:ERC(?:IZIO)?)?\.?\s*SUCC|ESERC(?:IZIO)?\b|ES\W*$)"
+# «(ENTRO 12», «OLTRE L'ESER», «OLTRE 1»: il resto e' sulla riga sotto o lo ha tagliato la colonna; «OLTRE ES.SUC»,
+# «OLTRE L'ES. SUCC.»; «OLTRE IL B.T.» e' il lungo termine dei prospetti riclassificati (90abdc4c, dicembre 2026)
+_PERIODO = (r"(?:I\s*)?(?:12(?![.,]?\d|\s*%)|1\W*$|DODICI\s+M|L\W?\s*(?:ANNO|ESER|ES\b)"
+            r"|ES(?:ERC(?:IZIO)?)?\.?\s*SUCC|ES(?:ER(?:C(?:IZIO)?)?)?\b|IL\s+B(?:REVE\b|\.?\s*T\b))")
 # «(OE)»/«(EE)»: le sigle «oltre/entro l'esercizio» dei gestionali, come le legge `detail_enrichment._ledger_maturity`
 # Fase 5, Task 6: anche «TERMIN» troncato dalla colonna, «MEDIO LUNGO» senza barra, «>12 mesi» / «<12 mesi»
 _OLTRE = re.compile(rf"\bOLTRE\s*{_PERIODO}|\bLUNGO\s+TERMIN|\bM(?:EDIO)?\s*/\s*L(?:UNGO)?\b|\bA\s+LUNGO\b"
                     r"|\bMEDIO\W*LUNGO\b|>\s*(?:I\s*)?12\b|\(OE[)\s-]|\bOLTRE\W*$")
 # «OLTRE»/«ENTRO» come ultima parola: il resto lo ha tagliato la colonna («BANCA ALFA FINANZ.N.12345678 OLTRE»)
-_ENTRO = re.compile(rf"\bENTRO\s*{_PERIODO}|\bBREVE\s+TERMIN|\bA\s+BREVE\b|<\s*(?:I\s*)?12\b|\(EE[)\s-]|\bENTRO\W*$")
+_ENTRO = re.compile(rf"\bENTRO\s*{_PERIODO}|(?<!OLTRE IL )\bBREVE\s+TERMIN|\bA\s+BREVE\b|<\s*(?:I\s*)?12\b|\(EE[)\s-]|\bENTRO\W*$")
 # interessi maturati in un mastro «medio/lungo» sono dovuti entro l'anno (proprietario, P3 del 2026-11-04)
 _INTERESSI = re.compile(r"\bINTERESS|\bRATEI\b")
 
@@ -535,6 +548,78 @@ def scadenza_dei_crediti(foglie: list[Foglia], classi: dict[str, Classe]) -> tup
         nuove[f.id] = replace(k, macro=voluta, dettaglio=dettaglio)
         perche = "scadenza stampata" if s else "nessuna scadenza stampata"
         scelte.append(f"credito {'oltre' if voluta == 'sp07' else 'entro'} ({perche}): {f.id}")
+    return nuove, scelte
+
+
+_MASTRO_SERVIZI = re.compile(r"\bSERVIZ|\bSERV\.")
+_MASTRO_FINANZIARIO = re.compile(r"\bONERI\s+(?:\w+\s+){0,2}FINANZ|\bINTERESS|\bINT\.?\s*PASS|\bGESTIONE\s+FINANZ")
+_NOME_INTERESSI = re.compile(r"\bINTERESS|\bINT\.?\s*PASS")
+
+
+def spese_bancarie_nei_servizi(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
+    """Un costo che il documento stampa sotto un mastro di servizi e che il modello ha messo fra gli oneri finanziari
+    torna nei servizi (ce06): regola D9 del proprietario, confermata il 2026-12-22 («se il commercialista ha gia'
+    separato le spese bancarie nei servizi e' corretto»). Nelle sole istruzioni il modello la seguiva a meta': stesso
+    mastro, un file si' e uno no. Decide il mastro stampato, non un elenco di nomi; restano oneri finanziari gli
+    interessi, e i conti che un altro titolo sopra di loro dice finanziari. Solo le classi del modello. Copie, scelte
+    dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    for f in foglie:
+        k = classi.get(f.id)
+        if k is None or k.fonte == "legale" or k.macro != "ce15" or f.verso_ce == "ricavo":
+            continue
+        titoli = [t.upper() for t in f.contesto]
+        if (_NOME_INTERESSI.search(f.etichetta.upper()) or not any(_MASTRO_SERVIZI.search(t) for t in titoli)
+                or any(_MASTRO_FINANZIARIO.search(t) for t in titoli)):
+            continue
+        nuove[f.id] = replace(k, macro="ce06", dettaglio=None)
+        scelte.append(f"spesa bancaria nei servizi (mastro stampato): {f.id}")
+    return nuove, scelte
+
+
+_EFFETTI = re.compile(r"\bEFFETT[IO]\b|\bRICEVUT\w*\s+(?:BANC|S\.?\s?B\.?\s?F|SALVO)|\bRI\.?\s?BA\b")
+_MASTRO_CLIENTI = re.compile(r"\bCREDIT\w*\s+(?:V\S*\s*)?CLIENT")
+
+
+def effetti_fra_i_crediti(foglie: list[Foglia], classi: dict[str, Classe], ancore=()) -> tuple[dict[str, Classe], list[str]]:
+    """Effetti e ricevute bancarie presentati all'incasso o al salvo buon fine, che il modello ha messo fra le
+    disponibilita' liquide, sono crediti verso clienti: non sono ancora incassati, anche sotto un mastro «BANCHE S.B.F.»
+    (collaudo di dicembre 2026). Decide il nome dell'effetto o il mastro stampato, non la sigla: «Banca Alfa SBF» sotto
+    «CREDITI V/CLIENTI» e' un credito, fra i depositi bancari e' un conto di banca e resta liquidita'. Non tocca un conto che sta sotto un totale delle disponibilita' liquide
+    stampato per legge, dove il documento ha gia' deciso. Copie, scelte dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    nella_liquidita = {i for a in ancore if a.chiave == "sp09" for i in a.foglie}
+    for f in foglie:
+        k = classi.get(f.id)
+        if (k is None or k.fonte == "legale" or k.macro != "sp09" or f.id in nella_liquidita
+                or not (_EFFETTI.search(f.etichetta.upper())
+                        or (f.contesto and _MASTRO_CLIENTI.search(f.contesto[-1].upper())))):
+            continue
+        nuove[f.id] = replace(k, macro="sp06", dettaglio="sp06a")
+        scelte.append(f"effetti all'incasso fra i crediti: {f.id}")
+    return nuove, scelte
+
+
+_MASTRO_ACCONTI = re.compile(r"\bACCONTI\b|\bANTICIPI\s+DA\s+CLIENT")
+_NON_DAI_CLIENTI = re.compile(r"FORNITOR|TRIBUT|IMPOST|ERARIO|BANC|DIPENDENT")
+
+
+def acconti_fra_gli_altri_debiti(foglie: list[Foglia], classi: dict[str, Classe]) -> tuple[dict[str, Classe], list[str]]:
+    """Un conto che il documento stampa sotto il mastro degli acconti ricevuti (D.6 dell'art. 2424: «ACCONTI», «Anticipi
+    da clienti») e' fra gli altri debiti, mai fra i fornitori: il modello divideva fra i due i conti dello stesso mastro
+    (collaudo di dicembre 2026). Va dopo il dettaglio. Copie, scelte dichiarate."""
+    nuove = dict(classi)
+    scelte: list[str] = []
+    for f in foglie:
+        k = classi.get(f.id)
+        if k is None or k.fonte == "legale" or k.rettifica or k.dettaglio not in ("sp16d", "sp17d"):
+            continue
+        titoli = [t.upper() for t in f.contesto]
+        if any(_MASTRO_ACCONTI.search(t) and not _NON_DAI_CLIENTI.search(t) for t in titoli):
+            nuove[f.id] = replace(k, dettaglio=k.macro + "g")
+            scelte.append(f"acconto da cliente fra gli altri debiti (mastro stampato): {f.id}")
     return nuove, scelte
 
 

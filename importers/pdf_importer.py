@@ -27,6 +27,8 @@ from importers.import_pdf.verdetti import (
     PDFImportError, _TOL_QUADRATURA, _UNBALANCED_WARNING_PREFIX, _UNBALANCED_WARNING_SUFFIX,
     _avvisi_fondi_snello, _avvisi_tappo_snello, _avviso_comparato_non_letto, _avviso_risultato_anno_prima_conti,
     avvisi_immobilizzazioni_negative,
+    avviso_totali_non_raggiunti,
+    unifica_avvisi_sbilancio,
     _avviso_risultato_in_apertura, _avviso_risultato_ricostruito, _classify_balance_failure,
     _declared_totals_contradiction, _it_amount, _resolve_validation_status, _rifiuta_lettura_non_riuscita,
     _prior_esistente_sostituibile, _rifiuta_passivo_non_letto, _should_import_prior, _single_year_read_prior_column,
@@ -1178,6 +1180,12 @@ def import_pdf_balance_sheet(
         if _snello is not None:
             sc_quadratura_warnings.extend(_avvisi_fondi_snello(_snello.report.get('diag') or {}))
             sc_quadratura_warnings.extend(_avvisi_tappo_snello(_snello.report))
+            sc_quadratura_warnings.extend(_snello.report.get('avvisi') or [])
+            from calculations.ce_result import calculate_ce_result
+            _non_raggiunti = avviso_totali_non_raggiunti(
+                file_path, _snello.report, calculate_ce_result(income_data).net_profit)
+            if _non_raggiunti:
+                sc_quadratura_warnings.append(_non_raggiunti)
 
         # Diagnose the CE/SP result gap for PDF routes. The helper records
         # differences, including comparisons with a declared result when present,
@@ -1423,6 +1431,7 @@ def import_pdf_balance_sheet(
             # (validate_hierarchy e la quadratura unificata); ogni avviso distinto esce una
             # volta sola. Il percorso di produzione (_snello None) non cambia.
             warnings = list(dict.fromkeys(warnings))
+        warnings = unifica_avvisi_sbilancio(warnings)
         if warnings:
             logger.warning(f"Balance sheet hierarchy warnings: {warnings}")
 
@@ -1547,8 +1556,13 @@ def import_pdf_balance_sheet(
         _ricostruito = balance_sheet_data.get('_prior_result_ricostruito')
         if _ricostruito:
             _validation_payload['warnings'].append(_avviso_risultato_ricostruito(_ricostruito))
+        # Un conto del netto o dei fondi rischi che il nome smentisce (lettore/sospetti.py): i totali tornano, ma il
+        # bilancio non e' «verificato» finche' l'utente non lo ha guardato.
+        # Lo stesso vale per un totale attivo stampato negativo (`da_rivedere`, schema_legge_generico).
+        _sospetti = _snello is not None and bool((_snello.report.get('diag') or {}).get('conti_sospetti')
+                                                 or _snello.report.get('da_rivedere'))
         _forecastable = (_qd.semantic_valid and _critical_ok and not _source_review
-                         and not _residual_report['requires_review'] and not _ricostruito)
+                         and not _residual_report['requires_review'] and not _ricostruito and not _sospetti)
 
         _stored_parser_version = _PDF_PARSER_VERSION
         if extraction_context is not None:
@@ -1784,7 +1798,16 @@ def import_pdf_balance_sheet(
                         _prior_validation['macro_analysis'] = _macro_report.get('prior', {})
                     _prior_source_review = bool(_source_reports.get('prior', {}).get('requires_review'))
                     _prior_validation['warnings'].extend(_source_reports.get('prior', {}).get('errors', []))
-                    _prior_forecastable = (_prior_q.semantic_valid
+                    # Gli stessi conti stampati nella colonna accanto: cio' che il nome smentisce nell'anno
+                    # corrente e' da rivedere anche qui (lettore/sospetti.py).
+                    _prior_sospetti = _snello is not None and bool(
+                        (_snello.report.get('diag') or {}).get('conti_sospetti'))
+                    if _prior_sospetti:
+                        _prior_validation['warnings'].append(
+                            "CONTI DA CONTROLLARE NEL PASSIVO: nell'esercizio corrente dello stesso documento alcuni "
+                            'fondi ammortamento o svalutazione sono finiti nel patrimonio netto o fra i fondi per '
+                            'rischi; controllare le stesse voci anche in questo anno, in Rettifiche.')
+                    _prior_forecastable = (_prior_q.semantic_valid and not _prior_sospetti
                         and not _prior_residual_report.get('requires_review') and not _prior_source_review)
                     _prior_validation["detail_enrichment"] = {
                         **{k: v for k, v in _detail_report.items() if k != "periods"},

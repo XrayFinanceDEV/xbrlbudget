@@ -638,6 +638,25 @@ def test_n2_un_inversione_che_lascia_negativa_una_banca_si_rifiuta_e_lo_stato_e_
     assert actual == senza
 
 
+def test_la_testata_di_pagina_non_e_un_importo_e_non_decide_il_segno():
+    rows = [row("banca", "-60", text="ALTRI DEBITI FINANZIARI 60,00-"),
+            row("forn", "-50", text="DEBITI V/FORNITORI 50,00-"),
+            row("testata", "1234567890", text="Registro Imprese di ROMA n. 01234567890"),
+            row("rea", "99999", text="Numero R.E.A RM - 99999")]
+    p = proposal(DEBT, (BANK, "banca", 0), (SUPPLIER, "forn", 0), (TAX_DEBT, "testata", 0), (TAX_DEBT, "rea", 0))
+    actual, rep = de.apply_details({DEBT: D("120")}, [p], rows)
+    assert actual[BANK] == 60 and actual[SUPPLIER] == 50 and actual[OTHER] == 10 and not actual.get(TAX_DEBT)
+    assert rep["famiglie_segno_invertito"] == [DEBT]
+    assert sum("anagrafica" in r["reason"] for r in rep["rejected"]) == 2
+
+
+def test_un_debito_finanziario_negativo_non_si_applica():
+    p = proposal(DEBT, (BANK, "a", 0), (SUPPLIER, "b", 0))
+    actual, rep = de.apply_details({DEBT: D("100")}, [p], [row("a", "-20"), row("b", "30")])
+    assert not actual.get(BANK) and actual[SUPPLIER] == 30 and actual[OTHER] == 70
+    assert any(r["reason"] == "debito finanziario negativo" for r in rep["rejected"])
+
+
 def test_n2_l_avviso_all_utente_c_e_solo_su_inversione():
     from importers import detail_search as ds
     base = {"periods": {"current": {"families": {}, "rejected": [], "famiglie_segno_invertito": [DEBT]}}}

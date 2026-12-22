@@ -808,6 +808,12 @@ stampati. Decide quale dei due modi seguenti usare.
     chiedeva il suffisso solo per le voci senza numero arabo, e budget_597, 664, 289 e 297
     salvavano a breve debiti che il documento dichiarava oltre l'esercizio: il foglio quadrava,
     CCN e current ratio no.
+    Valgono come prova anche le forme abbreviate o tagliate dalla colonna (`classifica.scadenza_stampata`, 2026-12-22):
+    «oltre l'es. succ.», «(OLTRE ES.SUC.)», «(oltre 12» col «mesi» sulla riga sotto, e «oltre il b.t.» dei prospetti
+    riclassificati. Una prova stampata che il codice non riconosce manda a breve un debito che il documento dà a lungo.
+    Nella lettura «a conti» dal 2026-12-22 lo controlla il codice (`conti.debiti_a_breve_senza_prova`): un debito che il modello mette
+    oltre l'esercizio ci resta solo se lo dicono il conto o i suoi mastri; se dicono «entro», o se nessuna riga del
+    documento dice «oltre», va a breve e si dichiara in `diag["debiti_a_breve"]`.
   - **Coppie ripetute** (`conti.da_coppie`). Si scarta solo la coppia identica (stesso percorso,
     stesso importo: la stessa voce letta due volte). Lo stesso percorso con importi diversi sono
     voci distinte che la legenda non separa, come le sotto-lettere di B.III.2, e si sommano:
@@ -1170,11 +1176,38 @@ Struttura:
 
 Rifiutati e da lasciare rifiutati (non sono difetti del lettore): il prospetto riclassificato («Voce», «RISULTATO
 OPERATIVO LORDO»); le situazioni contabili a sezioni contrapposte («IMMOBILIZZAZIONI … DEBITI» sulla stessa
-riga); le situazioni contabili coi movimenti, che stampano il risultato del periodo fuori dal netto (attivo e
-passivo stampati diversi del risultato); i documenti che si contraddicono (utile dello stato patrimoniale diverso
-da quello del conto economico); il testo con le colonne non allineate (un'estrazione rotta); il netto infrannuale
-che chiude il risultato del periodo con una «Differenza calcolata» fra le altre riserve e stampa la IX fuori dal
-totale.
+riga); i documenti che si contraddicono (utile dello stato patrimoniale diverso da quello del conto economico); il
+testo con le colonne non allineate (un'estrazione rotta). Fino al 2026-12-22 ne facevano parte anche le situazioni che
+stampano il risultato fuori dal netto e il netto infrannuale con l'utile ripetuto fra le riserve: ora si leggono,
+quando è il documento a provarlo (sotto).
+
+### I sospesi del collaudo di dicembre (2026-12-22) sullo schema di legge generico
+
+Tutte in `importers/schema_legge_generico.py`, coi test in `tests/test_sospesi_dicembre.py` (numeri inventati). Sui 543
+PDF unici del corpus: sette file in più si adottano al centesimo, uno guadagna l'anno precedente, nessuno dei file già
+adottati cambia un importo.
+
+- **Il risultato stampato solo nel riepilogo finale** (`_blocco_risultato`, `_risultato_nel_netto`): «ATTIVO, PASSIVO,
+  UTILE STATO PATRIMONIALE, COSTI, RICAVI, UTILE CONTO ECONOMICO» in calce. Se attivo − passivo è il risultato stampato,
+  il risultato va alla voce IX e i totali del netto e del passivo crescono di tanto. Mai se il passivo stampa già una IX
+  con un importo: sarebbe contato due volte.
+- **L'utile stampato due volte nel netto** (`_utile_ripetuto_nelle_riserve`): dentro le altre riserve e alla voce IX,
+  col «Totale patrimonio netto» che lo conta una volta. Lo prova quel totale, che è la somma delle voci senza la IX. Si
+  toglie dalla riserva, dove resta l'arrotondamento, e lo dice l'avviso «UTILE STAMPATO DUE VOLTE NEL PATRIMONIO NETTO».
+- **Un totale attivo stampato negativo** si adotta se ogni controllo chiude: i saldi invertiti passano all'altro lato
+  (`_saldi_negativi_all_altro_lato`), il bilancio esce `review_required` (`da_rivedere`) e l'avviso «TOTALE ATTIVO
+  NEGATIVO NEL DOCUMENTO» chiede di controllarlo, nominando le rimanenze iniziali senza rimanenze finali quando ci sono. *Prima* `check_quadratura` lo chiamava «estrazione
+  vuota», perché `is_empty` guardava se i totali erano sotto la tolleranza e non se erano zero.
+- **Lo schema prima del D.Lgs. 139/2015**: «3) altri» fra i fondi per rischi è la 4) di oggi; «4-bis» e «4-ter» dei
+  crediti sono la 5-bis e la 5-ter.
+- **Numero, lettera e scadenza insieme** (`_enumeratori_composti`): «5-bis.a) Crediti tributari (entro es. successivo)».
+- **Il totale col nome della voce, senza la parola «totale»** (`_totali_col_nome_della_voce`): vale solo se le righe in
+  mezzo lo rifanno in ogni colonna.
+- **La voce sorella coi conti a segno opposto** (`_sorella_a_segno_opposto`, `_gruppo_che_si_annulla`): una sotto-voce e
+  i suoi conti presi col segno opposto sommano a zero, quindi la prova coi segni liberi chiudeva sempre e la voce spariva
+  nel dettaglio di quella sopra. Un gruppo che si annulla non è una prova.
+- **Le perdite su cambi stampate positive** (`_perdite_su_cambi`) si girano solo se così rifanno il totale della 17-bis e
+  sommate com'erano no.
 
 ### Regole del lotto week-43 (2026-10-27) sulla lettura
 
@@ -1585,6 +1618,10 @@ esercizi. Ora:
 
 Il documento lo dice anche in modi che il primo giro non leggeva (giro 2 di dicembre 2026, lotto C; `colonne.py`,
 `foglie.py`). Mai una scelta per posizione: ciascuna regola vale solo quando il testo o i numeri la provano.
+- **La stessa colonna stampata a due rientri** (`righe._unisci_colonne_rientrate`, 2026-12-22): un gestionale rientra la
+  riga del conto tutta intera, importo compreso, e conti e mastri sembrano due colonne senza data. Diventano una quando
+  nessuna riga le porta entrambe, il rientro della riga dice da solo la colonna e almeno tre mastri, la maggioranza, sono
+  la somma esatta dei conti che li seguono. Dare e avere stampati allo stesso rientro restano due colonne.
 - **Abbreviazioni dell'esercizio in testata**: «Es. corr. 2026 Es. prec. 2025» e «ESER. 25/25 ESER. 24/24» sono
   testate (`_ABBREVIAZIONI_ESERCIZIO`). «AA/AA» vale l'esercizio che finisce nel secondo anno, come un anno nudo, solo
   subito dopo la parola dell'esercizio e con il secondo anno uguale o successivo al primo (`_data_in`): «12/25» da solo
@@ -1625,7 +1662,10 @@ testata di ruolo e con numeri diversi (anche i mastri annidati su più livelli c
    dell'antenato o dal segno D/A (F3-2); su un CE a colonna unica in cui nessuno dei tre decide, dal «totale costi»
    o «totale ricavi» stampato che chiude il blocco, raggiunto risalendo i padri con un legame verificato dalla somma
    (`foglie._verso_dal_totale`, 2026-11-23, budget_1705: un costo con saldo avere stampato fra i ricavi è nella
-   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Un legame
+   somma dei ricavi, e contarlo fra i costi spostava l'utile del doppio del suo importo); `None` se ignoto. Quando la
+   parentela non arriva fino al totale, lo dicono i titoli del blocco (`foglie._versi_dai_titoli`, 2026-12-22): «Costi»,
+   i conti, «Totale Costi», poi «Ricavi», i conti, «Totale Ricavi». Lo prova la somma: le foglie fra titolo e totale lo
+   rifanno al centesimo in entrambi i blocchi, e nessuna ne resta fuori; altrimenti non si decide nulla. Un legame
    che vale per il verso è anche la catena di un solo membro dello stesso importo («RICAVI» sotto «TOTALE RICAVI»,
    `foglie._eco_del_padre`, giro 2 di dicembre 2026): resta un'ipotesi per le somme (R14), come per il percorso di
    legge (`_Percorsi._eco`). *Se si ignora:* i ricavi stampati dopo i costi restavano senza verso e il pareggio non si
@@ -1882,6 +1922,28 @@ confronta le foglie documento per documento):
   fra i fondi rischi: 1531); `ce18`/`ce19` escono dalle classi ammesse (D6); ogni riga
   porta anche il codice del conto, e la cache distingue due conti con lo stesso nome e codici diversi. Decisione del
   proprietario (2026-11-11): niente correzioni a parole chiave, la voce la sceglie il modello;
+- **I dettagli proposti dal modello: due rifiuti** (`detail_enrichment.apply_details`, 2026-12-22). Il segno di una
+  famiglia di debiti stampata col segno avere si decide sulla somma delle righe proposte. Una riga della testata di
+  pagina (Registro Imprese, R.E.A., partita IVA) letta come importo ribaltava quella somma: i debiti restavano negativi,
+  con «altri debiti» gonfiati, e il foglio usciva verificato. Le righe anagrafiche si scartano prima; e un debito
+  finanziario (`sp16a/b/c`, `sp17a/b/c`) negativo non si applica mai, resta nel contenitore.
+- **Le regole che decide il codice, dopo il modello** (`classifica.py`, 2026-12-22). Quattro regole non bastano
+  nelle istruzioni, perché **il modello non è stabile**: con le stesse domande, parola per parola, e temperatura zero, due
+  giri dello stesso giorno danno a qualche conto una voce diversa. I totali quadrano comunque, quindi nessun controllo lo
+  vede. Una regola che si legge dal testo stampato (il mastro del documento, il nome del conto) sta nel codice, dove la
+  risposta è sempre la stessa; e un confronto fra due giri non prova da solo che la causa sia la modifica appena fatta:
+  prima si confrontano le domande mandate al modello.
+  - `spese_bancarie_nei_servizi`: la D9 dal mastro stampato. Un costo sotto un mastro di servizi che il modello ha messo
+    negli oneri finanziari torna in `ce06`. Con la sola istruzione, a parità di mastro, il modello la seguiva in un file
+    sì e in uno no (15 file di dicembre), e il MOL cambiava. Restano `ce15` gli interessi e i conti sotto un titolo
+    finanziario.
+  - `effetti_fra_i_crediti`: effetti e ricevute bancarie all'incasso o al salvo buon fine messi in `sp09` vanno in
+    `sp06a`, e così un conto stampato sotto «Crediti v/clienti». Non decide la sigla SBF: «Banca Alfa SBF» fra i
+    depositi bancari è un conto di banca e resta liquidità.
+  - `_da_regola`, il fondo che svaluta il magazzino stampato nel passivo: rettifica le rimanenze (`sp05`), prima ancora
+    di chiedere al modello, che non aveva questa scelta e lo toglieva dalle immobilizzazioni materiali.
+  - `acconti_fra_gli_altri_debiti`: i conti sotto il mastro degli acconti ricevuti (D.6) vanno in `sp16g`, mai fra i
+    fornitori.
 - **il lettore prima del parser delle situazioni contabili** (`IMPORT_LETTORE_PRIMA`, **acceso per default** dal
   2026-11-11, decisione del proprietario sulla misura qui sotto; `0` torna al parser prima): quando
   `situazione_contabile_parser` quadra, il percorso del lettore prova per primo, con lo stesso cancello; se non

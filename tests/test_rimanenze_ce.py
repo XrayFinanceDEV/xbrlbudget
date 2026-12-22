@@ -55,6 +55,27 @@ def test_rim_da_solo_non_e_un_conto_di_rimanenze():
     assert not e_conto_rimanenze("RIMBORSI SPESE")
 
 
+def test_le_grafie_abbreviate_di_iniziali_e_finali():
+    # collaudo di dicembre 2026: non riconosciute, le iniziali finivano fra gli acquisti e il mastro si spezzava
+    for testo, natura in (("MATERIE PRIME C/ESIST.INIZIALI", "ce10"), ("PROD.IN CORSO DI LAV. C/ESIST.IN", "ce02"),
+                          ("PROD. IN CORSO DI LAV. C/R.F.", "ce02"), ("MERCI C/RIM.ZE INIZIALI", "ce10"),
+                          ("Esist. in. merci", "ce10"), ("VARIAZ. RIM. SEMILAVORATI", "ce02")):
+        assert e_conto_rimanenze(testo) and natura_rimanenze(testo) == natura, testo
+    for testo in ("ERARIO C/RIMBORSO IVA", "R.F. ESEMPIO SRL", "INAIL C/RIMBORSI", "Crediti esistenti"):
+        assert not e_conto_rimanenze(testo), testo
+
+
+def test_il_dizionario_e_la_regola_dicono_la_stessa_voce():
+    # data/label_dictionary.json non lo legge l'import: qui si prova solo che i due elenchi non divergono
+    from importers.label_semantics import classify_label
+    for testo in ("MATERIE PRIME C/ESIST.INIZIALI", "MATERIE PRIME C/RIMANENZE FINALI", "MATERIE DI CONS.C/ESIST.INIZIALI",
+                  "Esist. in. merci", "PROD.IN CORSO DI LAV. C/ESIST.IN", "PROD. IN CORSO DI LAV. C/R.F.",
+                  "PROD.FIN.C/ESIST.INIZIALI", "RIM. INIZ. PRODOTTI FINITI", "RIM. FIN. PRODOTTI FINITI"):
+        voce = classify_label(testo, space="conto")
+        assert e_conto_rimanenze(testo) and voce is not None, testo
+        assert voce.target.split("_")[0] == natura_rimanenze(testo), testo
+
+
 def test_classificatori_a_parole():
     assert classify_costi("RIMANENZE INIZIALI PRODOTTI FINITI") == ("ce02_open", True)
     assert classify_costi("RIMANENZE INIZIALI MATERIE PRIME") == ("ce10", True)

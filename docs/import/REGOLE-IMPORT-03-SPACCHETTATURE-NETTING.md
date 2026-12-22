@@ -489,7 +489,10 @@ nessun controllo lo vede.
 - **Riconoscimento.** `e_conto_rimanenze` riconosce il conto; `natura_rimanenze` legge la
   natura dalla descrizione del conto, poi da quella dei padri. Una descrizione mista
   («prodotti finiti e merci») non decide, e un padre non decide al suo posto. I «prodotti
-  commercializzati» e quelli «destinati alla rivendita» sono merci.
+  commercializzati» e quelli «destinati alla rivendita» sono merci. Dal 2026-12-22 si riconoscono anche le
+  grafie abbreviate «C/ESIST.INIZIALI», «C/ESIST.IN», «C/R.F.», «RIM.ZE INIZIALI», «VARIAZ.RIM.»: prima la voce la
+  sceglieva il modello, che metteva le iniziali fra gli acquisti e lasciava le finali in B.11. «R.F.» da solo no: sono
+  anche le iniziali di un nome.
 - **Un mastro si legge dai suoi conti** quando questi sommano al centesimo il totale stampato
   (`_rimanenze_dal_dettaglio`): la profondità propone, il totale decide. In questo caso
   decidono i conti anche contro il nome del mastro. AITEC intitola «RIM.INIZ.SEMILAVORATI

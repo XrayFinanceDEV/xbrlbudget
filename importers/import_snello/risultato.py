@@ -100,8 +100,11 @@ def has_account_code(desc: str) -> bool:
     Un codice conto ha almeno una cifra (giro di dicembre 2026, slug
     ``asterischi-come-codice-conto``): «**** PERDITA DI ESERCIZIO» e' la riga di pareggio con il
     marcatore di totale del gestionale, non un conto. Presa per conto finiva sempre al pregresso, e
-    la perdita dell'anno entrava due volte (in sp12g e in sp13)."""
+    la perdita dell'anno entrava due volte (in sp12g e in sp13). Lo stesso quando il marcatore segue il numero della
+    sezione («3 *** UTILE DI ESERCIZIO», PDF e5b4db60): il conto non e' stampato, il marcatore dice che e' un totale."""
     toks = (desc or "").split()
+    if len(toks) > 1 and set(toks[1]) == {"*"}:
+        return False
     return bool(toks) and bool(_CODICE_CONTO.match(toks[0])) and any(c.isdigit() for c in toks[0])
 
 

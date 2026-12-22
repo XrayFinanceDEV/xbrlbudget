@@ -69,6 +69,8 @@ _RE_CAPITALE = re.compile(r"^([A-E])\s*[\)\.]\s*(.*)$")
 # vuole lo spazio dopo, per non leggere "1.234" come un enumeratore.
 _RE_ARABO = re.compile(r"^(\d{1,2})\s*-?\s*(bis|ter|quater|quinquies)?\s*(?:[\)\.]\s+|\)(?=[A-Za-z]))(.*)$",
                        re.I)
+# "4-bis crediti tributari": il suffisso basta a dire che e' un numero di voce anche senza la parentesi
+_RE_ARABO_SENZA_PARENTESI = re.compile(r"^(\d{1,2})\s*-\s*(bis|ter|quater|quinquies)\s+(?=[A-Za-z])(.*)$", re.I)
 _RE_LETTERA = re.compile(r"^([a-z])\s*-?\s*((?i:bis|ter))?(\d)?\s*\)\s*(.*)$")
 # Un totale con davanti il codice della voce ("II TOTALE ...", "d-bis TOTALE ...", "d5 TOTALE",
 # "C) TOTALE", "T - Totale passivo": la sigla col trattino) o la formula che lo calcola
@@ -87,6 +89,9 @@ _RE_CODICE_VOCE = re.compile(r"^[A-Z]{1,3}\s?\d{4,}[a-z]{0,2}\d?\s+(?=[^\s)]{1,1
 _SCADENZA = re.compile(r"^(?:crediti\s+|debiti\s+|importi\s+)?(?:esigibil[ie]\s+)?(entro|oltre)\b", re.I)
 _SCADENZA_IN_CODA = re.compile(r"\besigibil[ie]\s+(entro|oltre)\b", re.I)
 # Subtotali calcolati, comunque abbreviati: alla didascalia che il cuore del lettore riconosce.
+# il nome della voce ripetuto davanti alla sua scadenza, anche con la coda troncata dalla larghezza della colonna
+_RE_VOCE_E_SCADENZA = re.compile(r"\S\s*[-–]\s*esigibil[ie]\s+(?:entro|oltre)\b", re.I)
+
 _CALCOLATI = (
     (re.compile(r"^(?:totale\s+)?diff(?:erenza|er\.|\.)?\s+(?:tra\s+)?(?:i\s+)?valor[ei]\s*(?:e|-)\s*cost[oi]"),
      "Differenza tra valore e costi della produzione"),
@@ -494,7 +499,7 @@ def _forma(didascalia: str) -> Optional[str]:
     m = _RE_ROMANO.match(t)
     if m and m.group(2):
         return f"{m.group(1)} - {m.group(2)}"
-    m = _RE_ARABO.match(t)
+    m = _RE_ARABO.match(t) or _RE_ARABO_SENZA_PARENTESI.match(t)
     if m:
         suff = f"-{m.group(2).lower()}" if m.group(2) else ""
         resto = m.group(3)
@@ -503,6 +508,9 @@ def _forma(didascalia: str) -> Optional[str]:
         numero = m.group(1)
         if numero == "22" and _norm(resto).startswith("imposte"):
             numero = "20"       # numerazione dello schema prima del D.Lgs. 139/2015
+        if numero == "4" and suff in ("-bis", "-ter") and re.match(r"^(?:crediti\s+)?(?:tributari|(?:per\s+)?imposte\s+anticipate)",
+                                                                  _norm(resto)):
+            numero = "5"        # "4-bis crediti tributari", "4-ter imposte anticipate": oggi 5-bis e 5-ter
         return f"{numero}{suff}) {resto}"
     m = _RE_LETTERA.match(t)
     if m:
@@ -516,6 +524,8 @@ def _forma(didascalia: str) -> Optional[str]:
         return f"{m.group(1)}{suff}) {resto}"
     if _SCADENZA.match(t):
         return _scadenza(t)
+    if _RE_VOCE_E_SCADENZA.search(t):
+        return _scadenza_in_coda(t)     # "debiti verso banche - esigibili oltre l'esercizio successivo"
     return t
 
 
@@ -781,6 +791,12 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
         if finito:
             break
         ha_importi = any(v is not None for v in valori)
+        if ha_importi and n_col == 1 and "Conto economico" in radici_viste:
+            chiusura = _blocco_risultato(grezze, indice)
+            if chiusura is not None:
+                righe_out = _risultato_nel_netto(righe_out, *chiusura, numero)
+                finito = True
+                continue
         if "Passivo" in radici_viste and "Conto economico" not in radici_viste:
             apre_ce = _apre_conto_economico(didascalia)
             # i conti d'ordine (schema prima del D.Lgs. 139/2015) stanno dopo il passivo e fuori
@@ -857,6 +873,9 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
         if forma is None:
             continue
         m = re.fullmatch(r"Totale\s*\(?\s*([A-D])\s*\)?", forma, re.I)
+        if forma == "Totale delle imposte sul reddito dell'esercizio" and "Conto economico" not in radici_viste:
+            # "TOTALE imposte anticipate" nell'attivo chiude la C.II.5-ter, non le imposte del conto economico
+            forma = "Totale" + didascalia.strip()[6:]
         if m and "Conto economico" in radici_viste:
             # "TOTALE (C)": il totale della sezione del conto economico, col suo nome di legge
             forma = _TOTALI_SEZIONE_CE[m.group(1).upper()]
@@ -884,6 +903,8 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
         righe_out.append(pendente)
     righe_out = _straordinari_a_zero(righe_out)
     righe_out = _codici_puntati(righe_out)
+    righe_out = _enumeratori_composti(righe_out)
+    righe_out = _altri_fondi_schema_precedente(righe_out)
     righe_out = _numerazione_che_riparte(righe_out)
     righe_out = _totali_senza_didascalia(righe_out)
     righe_out = _ce_a_segno_algebrico(righe_out)
@@ -892,8 +913,14 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
     righe_out = _scadenze_con_totale(righe_out, tol)
     righe_out = _togli_scadenze_di_testa(righe_out, tol)
     righe_out = _togli_dettaglio_conti(righe_out, tol)
+    righe_out = _totali_col_nome_della_voce(righe_out)
+    # Due livelli di dettaglio ("7) Per servizi", "- Assicurazioni", "670201 Assicurazione automezzi"): tolti i conti,
+    # le sotto-voci che ripartiscono la voce si riconoscono con la stessa prova, la loro somma.
+    righe_out = _togli_dettaglio_conti(righe_out, tol)
     righe_out = _lettere_che_ripetono_la_riga(righe_out)
     righe_out = _titoli_con_totale(righe_out)
+    righe_out = _utile_ripetuto_nelle_riserve(righe_out)
+    righe_out = _perdite_su_cambi(righe_out)
     righe_out = _imposte_come_totale(righe_out)
     righe_out = _totali_di_sezione_ce(righe_out)
     righe_out = _sezioni_vuote(righe_out)
@@ -904,6 +931,113 @@ def _righe_da_grezze(grezze: list[tuple[int, str, list[Optional[Decimal]]]], n_c
     if len(anni) != n_col:
         anni = anni[:1] if anni else []
     return righe_out, n_col, anni
+
+
+# il blocco finale "RISULTATO D'ESERCIZIO": ATTIVO, PASSIVO, UTILE STATO PATRIMONIALE, COSTI, RICAVI, UTILE CONTO
+# ECONOMICO, SBILANCIO
+_RE_RISULTATO_BLOCCO = re.compile(r"^(utile|perdita) (stato patrimoniale|conto economico)$")
+
+
+def _blocco_risultato(grezze: list[tuple[int, str, list[Optional[Decimal]]]],
+                      indice: int) -> Optional[tuple[Decimal, Decimal]]:
+    """(risultato dello SP, risultato del CE) dal riepilogo che alcune situazioni contabili stampano in fondo al conto
+    economico: "ATTIVO", "PASSIVO", "UTILE STATO PATRIMONIALE", "COSTI", "RICAVI", "UTILE CONTO ECONOMICO". E' l'unico
+    posto dove questi documenti stampano il risultato, che nel passivo non c'e'. Vale solo se il blocco torna da solo
+    (attivo - passivo = risultato dello SP): altrimenti None, e la lettura resta quella di prima."""
+    if _norm(grezze[indice][1]) not in ("attivo", "attivita"):
+        return None
+    valori: dict[str, Decimal] = {}
+    for _, didascalia, v in grezze[indice:indice + 8]:
+        n = _norm(didascalia)
+        if not v or v[0] is None:
+            continue
+        m = _RE_RISULTATO_BLOCCO.match(n)
+        if m:
+            valori[m.group(2)] = abs(v[0]) if m.group(1) == "utile" else -abs(v[0])
+        elif n in ("attivo", "attivita", "passivo", "passivita"):
+            valori[n[:6]] = v[0]
+    if not {"attivo", "passiv", "stato patrimoniale", "conto economico"} <= {
+            {"attivi": "attivo"}.get(k, k) for k in valori}:
+        return None
+    attivo = valori.get("attivo", valori.get("attivi"))
+    if attivo - valori["passiv"] != valori["stato patrimoniale"]:
+        return None
+    return valori["stato patrimoniale"], valori["conto economico"]
+
+
+def _risultato_nel_netto(righe: list[reso._Riga], utile_sp: Decimal, utile_ce: Decimal,
+                         numero: int) -> list[reso._Riga]:
+    """Le righe col risultato del riepilogo finale (``_blocco_risultato``) al suo posto nello schema: la voce IX del
+    patrimonio netto, e il 21) in fondo al conto economico. I totali stampati del passivo e di "A) Patrimonio netto"
+    non lo comprendono (e' il documento a dirlo: attivo - passivo = risultato), quindi crescono di tanto. Se il
+    passivo stampa gia' una IX con un importo, le righe restano come sono: sarebbe contato due volte."""
+    out = list(righe)
+    inizio = next((k for k, r in enumerate(out) if r.didascalia == "Passivo"), None)
+    fine = next((k for k, r in enumerate(out) if r.didascalia == "Conto economico"), len(out))
+    if inizio is None or any(
+            (reso._enumeratore(r.didascalia) == ("R", ["IX"]) or reso._calcolato(r.didascalia) == "utile")
+            and any(r.valori) for r in out[inizio:fine]):
+        return righe
+    ix = reso._Riga("IX - Utile (perdita) dell'esercizio", [utile_sp], numero)
+    posto = None
+    for k in range(inizio + 1, fine):
+        r = out[k]
+        e = reso._enumeratore(r.didascalia)
+        if r.valori and (e == ("L", ["A"]) or r.didascalia == "Totale passivo"
+                         or _norm(r.didascalia).startswith("totale patrimonio netto")):
+            out[k] = reso._Riga(r.didascalia, [r.valori[0] + utile_sp], r.pagina)
+        if posto is None and ((e and e[0] == "L" and e[1] != ["A"]) or reso._e_totale(r.didascalia)):
+            posto = k
+    posto = fine if posto is None else posto
+    ha_a = any(reso._enumeratore(r.didascalia) == ("L", ["A"]) for r in out[inizio:posto])
+    out[posto:posto] = [ix] if ha_a else [reso._Riga("A) Patrimonio netto", [], numero), ix]
+    out.append(reso._Riga("Utile (perdita) dell'esercizio", [utile_ce], numero))
+    return out
+
+
+def _altri_fondi_schema_precedente(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """"3) altri" fra i fondi per rischi e oneri: lo schema prima del D.Lgs. 139/2015, dove la B.3 erano gli altri
+    fondi. Oggi sono la 4) (la 3) sono gli strumenti finanziari derivati passivi)."""
+    out, lato, lettera = list(righe), None, None
+    for k, r in enumerate(righe):
+        if r.didascalia in _RADICI:
+            lato, lettera = r.didascalia, None
+        e = reso._enumeratore(r.didascalia)
+        if e and e[0] == "L":
+            lettera = e[1][0]
+        elif (lato == "Passivo" and lettera == "B" and e == ("N", ["3"])
+              and re.match(r"^altri\b", _norm(_senza_enumeratore(r.didascalia)))):
+            out[k] = reso._Riga("4) " + _senza_enumeratore(r.didascalia), r.valori, r.pagina)
+    return out
+
+
+# "5-bis.a) Crediti tributari (entro es. successivo)", "2.d-bis.2) Crediti verso altri (oltre es. successivo)",
+# "1.d-bis) Partecipazioni in altre imprese"
+_RE_COMPOSTO = re.compile(r"^(\d{1,2}(?:-(?:bis|ter|quater|quinquies))?)\.([a-z](?:-(?:bis|ter))?)(\.\d)?\)\s+(\S.*)$")
+_RE_SCADENZA_TRA_PARENTESI = re.compile(r"\(\s*(entro|oltre)\s+(?:l')?es\w*\.?\s+success\w*\.?\s*\)\s*$", re.I)
+
+
+def _enumeratori_composti(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """Il numero e la lettera della voce stampati insieme, con la scadenza fra parentesi in coda: "5-bis.a) Crediti
+    tributari (entro es. successivo) 100" diventa la voce "5-bis)" con la sua scadenza, come nello schema che le stampa
+    in due righe. La lettera subito dopo il numero e' solo la scadenza (a = entro, b = oltre); quando e' una vera
+    sotto-voce ("2.d-bis.2)", "1.d-bis)") resta fra il numero e l'importo."""
+    out: list[reso._Riga] = []
+    for r in righe:
+        m = _RE_COMPOSTO.match(r.didascalia)
+        s = _RE_SCADENZA_TRA_PARENTESI.search(r.didascalia) if m else None
+        if not m or not r.valori:
+            out.append(r)
+            continue
+        testo = m.group(4)[:s.start() - m.start(4)].strip() if s else m.group(4)
+        out.append(reso._Riga(f"{m.group(1)}) {testo}", [], r.pagina))
+        if not s:
+            out.append(reso._Riga(f"{m.group(2)}) {testo}", r.valori, r.pagina))
+            continue
+        if m.group(3):
+            out.append(reso._Riga(f"{m.group(2)}) {testo}", [], r.pagina))
+        out.append(reso._Riga(f"esigibili {s.group(1).lower()} l'esercizio successivo", r.valori, r.pagina))
+    return out
 
 
 _CONTI_ORDINE = re.compile(r"^conti d' ?ordine\b")
@@ -1265,6 +1399,88 @@ def _totali_senza_didascalia(righe: list[reso._Riga]) -> list[reso._Riga]:
     return out
 
 
+def _totali_col_nome_della_voce(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """"22) imposte sul reddito dell'esercizio" senza importi, le sue righe, poi "imposte sul reddito dell'esercizio
+    520" senza la parola «totale»: e' il totale della voce, col nome della voce. Contata come una riga in piu' la
+    raddoppiava. Diventa il totale solo se le righe in mezzo lo riproducono in ogni colonna (``_scompone``) e se il
+    documento non stampa subito dopo un totale suo: "Altri ricavi e proventi" puo' essere anche una riga vera sotto la
+    voce omonima."""
+    out = list(righe)
+    aperta: Optional[int] = None
+    for k, r in enumerate(righe):
+        if _strutturale(r.didascalia):
+            if reso._enumeratore(r.didascalia):
+                aperta = None if r.valori else k
+            elif reso._scadenza(r.didascalia) is None:
+                aperta = None
+            continue
+        if aperta is None or not any(r.valori or []):
+            continue
+        voce, nome = _norm(_senza_enumeratore(righe[aperta].didascalia)), _norm(r.didascalia)
+        if min(len(voce), len(nome)) < 15 or not (voce.startswith(nome) or nome.startswith(voce)):
+            continue
+        dopo = righe[k + 1] if k + 1 < len(righe) else None
+        corpo = _valori_corsa(righe[aperta + 1:k])
+        if (corpo and all(len(v) == len(r.valori) for v in corpo) and _scompone(list(r.valori), corpo, _ZERO)
+                and not (dopo is not None and reso._e_totale(dopo.didascalia) and _stesso_nome(dopo.didascalia, nome))):
+            out[k] = reso._Riga(_totale_di(righe[aperta].didascalia), r.valori, r.pagina)
+            aperta = None
+    return out
+
+
+# Quanto puo' scostarsi dall'utile la riserva che lo ripete: gli arrotondamenti all'euro del documento.
+_TOLLERANZA_UTILE_RIPETUTO = Decimal("5")
+
+
+def _utile_ripetuto_nelle_riserve(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """L'utile dell'anno stampato due volte nel patrimonio netto: dentro le altre riserve ("Varie altre riserve
+    50.003", il conto automatico che chiude lo stato patrimoniale quando il risultato non e' ancora registrato) e alla
+    voce IX (50.000). E' il documento a dirlo: "TOTALE Patrimonio netto" e' la somma delle voci SENZA la IX. Il doppio
+    si toglie dalla riserva, dove resta il solo arrotondamento, e i totali stampati tornano tutti. Se il totale
+    comprende gia' la IX, o nessuna riserva la ripete, le righe restano come sono."""
+    inizio = next((k for k, r in enumerate(righe) if r.didascalia == "Passivo"), None)
+    if inizio is None:
+        return righe
+    a = next((k for k in range(inizio, len(righe))
+              if reso._enumeratore(righe[k].didascalia) == ("L", ["A"])), None)
+    if a is None or righe[a].valori:
+        return righe
+    ix = next((k for k in range(a, len(righe)) if reso._enumeratore(righe[k].didascalia) == ("R", ["IX"])
+               and any(righe[k].valori)), None)
+    fine = next((k for k in range(ix or a, len(righe)) if reso._e_totale(righe[k].didascalia)
+                 and _stesso_nome(righe[k].didascalia, righe[a].didascalia)), None) if ix else None
+    if fine is None or not righe[fine].valori or any(
+            (reso._enumeratore(r.didascalia) or ("",))[0] == "L" for r in righe[a + 1:fine]):
+        return righe
+    utile, totale = righe[ix].valori, righe[fine].valori
+    # le voci del netto: ogni romano una volta, col suo importo o con quello del suo totale
+    somma = [_ZERO] * len(totale)
+    k = a + 1
+    while k < fine:
+        r = righe[k]
+        if (reso._enumeratore(r.didascalia) or ("",))[0] != "R":
+            return righe
+        valori, k = r.valori, k + 1
+        while k < fine and (reso._enumeratore(righe[k].didascalia) or ("",))[0] != "R":
+            if not r.valori:
+                valori = righe[k].valori      # l'ultima riga del gruppo: il suo totale
+            k += 1
+        if valori:
+            somma = [x + y for x, y in zip(somma, valori)]
+    if not _uguali([s - u for s, u in zip(somma, utile)], totale, _ZERO):
+        return righe
+    doppie = [k for k in range(a + 1, ix) if righe[k].valori and len(righe[k].valori) == len(utile)
+              and _uguali(righe[k].valori, utile, _TOLLERANZA_UTILE_RIPETUTO)]
+    voci = [k for k in doppie if not reso._e_totale(righe[k].didascalia)]
+    if len(voci) != 1:
+        return righe
+    out = list(righe)
+    for k in doppie:
+        out[k] = reso._Riga(righe[k].didascalia, [x - u for x, u in zip(righe[k].valori, utile)], righe[k].pagina)
+    out[voci[0]]._utile_ripetuto = (righe[voci[0]].didascalia, list(righe[voci[0]].valori), list(utile))
+    return out
+
+
 def _sottogruppi_senza_enumeratore(righe: list[reso._Riga], tol: Decimal) -> list[reso._Riga]:
     """ "Riserve da condono fiscale:" senza importi, le sue righe, poi "TOTALE Riserve da condono
     fiscale:": un sottogruppo senza enumeratore dentro la voce, col suo subtotale. Il titolo e il
@@ -1304,7 +1520,7 @@ def _ce_a_segno_algebrico(righe: list[reso._Riga]) -> list[reso._Riga]:
     cambia segno, totali compresi, e torna nella convenzione dello schema di legge; i
     risultati intermedi (differenza, C, D, risultato prima delle imposte, utile) sono gia'
     con il segno giusto e restano. Se le voci dei costi sono positive e solo il totale porta il
-    meno ("Totale (B) -33.155.832") e' il segno della sottrazione stampato sul totale: cambia
+    meno ("Totale (B) -90.000") e' il segno della sottrazione stampato sul totale: cambia
     segno solo il totale."""
     try:
         inizio = next(k for k, r in enumerate(righe) if r.didascalia == "Conto economico")
@@ -1417,10 +1633,52 @@ def _scompone(bersaglio: list[Decimal], valori: list[list[Decimal]], tol: Decima
         if any(a != b and va == vb and any(va)
                for (a, va), (b, vb) in itertools.combinations(zip(segni, valori), 2)):
             continue        # due righe uguali di segno opposto si annullano: non e' una prova
+        if _gruppo_che_si_annulla(segni, valori, tol):
+            continue        # una sotto-voce annullata dai suoi stessi conti: assorbita, non spiegata
         somma = [sum((s * v[c] for s, v in zip(segni, valori)), _ZERO) for c in range(colonne)]
         if _uguali(somma, bersaglio, tol) or _uguali(somma, [-x for x in bersaglio], tol):
             return True
     return False
+
+
+def _gruppo_che_si_annulla(segni: list[int], valori: list[list[Decimal]], tol: Decimal) -> bool:
+    """Righe consecutive che coi segni scelti sommano a zero in ogni colonna: una sotto-voce ("Altri 600") e i conti
+    che la compongono ("400", "200") presi col segno opposto. Non portano nulla alla somma, quindi la prova coi segni
+    liberi la chiudono sempre: la voce sorella spariva dentro il dettaglio della riga sopra (dicembre 2026). Una riga
+    di un gruppo cosi' non e' spiegata da nessuno, e la combinazione non e' una prova."""
+    n, colonne = len(valori), len(valori[0])
+    if n < 3:
+        return False
+    for i in range(n - 1):
+        somma = [segni[i] * v for v in valori[i]]
+        for j in range(i + 1, n):
+            somma = [a + segni[j] * b for a, b in zip(somma, valori[j])]
+            if len({segni[k] for k in range(i, j + 1)}) == 2 and _uguali(somma, [_ZERO] * colonne, tol):
+                return True
+    return False
+
+
+def _sorella_a_segno_opposto(bersaglio: list[Decimal], corsa: list[reso._Riga], tol: Decimal) -> int:
+    """Quante righe della corsa sono il dettaglio del bersaglio, quando dopo di loro comincia una voce sorella col suo
+    dettaglio stampato a segno opposto: "Imposte di esercizi precedenti 90", "- IRES 90", poi "Imposte anticipate 20",
+    "- IRES -15", "- IRAP -5". La sorella e i suoi conti sommano a zero, quindi la corsa intera torna lo stesso e la
+    sorella spariva col dettaglio della voce sopra. Vale anche quando ogni voce stampa i suoi conti a segno opposto
+    (costi col meno, conti in dare). Zero se non e' cosi'. Una riga che comincia col codice di un conto
+    non e' una voce sorella: resta nel dettaglio."""
+    righe = [(k, f) for k, f in enumerate(corsa) if f.valori]
+    if any(len(f.valori) != len(bersaglio) for _, f in righe):
+        return 0
+    somma = [_ZERO] * len(bersaglio)
+    for p, (k, f) in enumerate(righe):
+        if (p and (_uguali(somma, bersaglio, tol) or _uguali(somma, [-x for x in bersaglio], tol))
+                and any(f.valori) and not _e_conto(f.didascalia)):
+            seguito = list(f.valori)
+            for _, g in righe[p + 1:]:
+                seguito = [a + b for a, b in zip(seguito, g.valori)]
+                if any(g.valori) and _uguali(seguito, [_ZERO] * len(seguito), tol):
+                    return k
+        somma = [a + b for a, b in zip(somma, f.valori)]
+    return 0
 
 
 def _corsa_dettaglio(righe: list[reso._Riga], i: int) -> int:
@@ -1481,6 +1739,9 @@ def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> lis
             # "Copertura parziale perdita 0" sotto la IX): dettaglio o no, non portano massa
             i = fine
             continue
+        sorella = _sorella_a_segno_opposto(r.valori, righe[i:fine], tol)
+        if sorella:
+            tagli.insert(0, i + sorella)
         for taglio in tagli:
             # una riga a zero toglie solo conti a zero: con i segni liberi lo zero "si compone"
             # con qualunque mastro e i suoi conti ("Contributi 0" prima di "Altri 4.800" + il
@@ -1708,8 +1969,36 @@ def _titoli_con_totale(righe: list[reso._Riga]) -> list[reso._Riga]:
     return out
 
 
+def _perdite_su_cambi(righe: list[reso._Riga]) -> list[reso._Riga]:
+    """ "17-bis) Utili e perdite su cambi 40" seguita da "a) Utili su cambi 60" e "b) Perdite su cambi 20", la perdita
+    stampata positiva: il segno lo dice la voce, che e' la differenza. Si gira la riga della perdita solo se cosi' le
+    righe riproducono il totale stampato in ogni colonna e sommate com'erano no."""
+    out = list(righe)
+    for i, r in enumerate(out):
+        if reso._enumeratore(r.didascalia) != ("N", ["17-bis"]) or r.valori:
+            continue
+        fine = next((k for k in range(i + 1, len(out)) if reso._e_totale(out[k].didascalia)
+                     or reso._LIVELLO.get((reso._enumeratore(out[k].didascalia) or ("l",))[0], 9)
+                     <= reso._LIVELLO["N"]), None)
+        if fine is None or not reso._e_totale(out[fine].didascalia) or not out[fine].valori:
+            continue
+        totale = out[fine].valori
+        corpo = [k for k in range(i + 1, fine) if out[k].valori]
+        perdite = [k for k in corpo if re.match(r"^(?:[a-z]\) )?perdit", _norm(out[k].didascalia))]
+        if not perdite or any(v < 0 for k in perdite for v in out[k].valori):
+            continue
+
+        def somma(girate):
+            return [sum((-out[k].valori[c] if k in girate else out[k].valori[c] for k in corpo), _ZERO)
+                    for c in range(len(totale))]
+        if _uguali(somma(perdite), totale, _ZERO) and not _uguali(somma(()), totale, _ZERO):
+            for k in perdite:
+                out[k] = reso._Riga(out[k].didascalia, [-v for v in out[k].valori], out[k].pagina)
+    return out
+
+
 def _imposte_come_totale(righe: list[reso._Riga]) -> list[reso._Riga]:
-    """"20) Imposte sul reddito 458.043" stampata col suo importo e senza un totale sotto: la
+    """"20) Imposte sul reddito 2.000" stampata col suo importo e senza un totale sotto: la
     voce e' il totale delle imposte, e lo e' anche per il controllo prima delle imposte - imposte
     = utile, che legge il totale. Diventa la voce, la sua riga e il suo totale."""
     out: list[reso._Riga] = []
@@ -1842,7 +2131,70 @@ def estrai(file_path: str) -> Optional[dict]:
             righe, colonne, anni = _leggi(documento)
         except reso._Rifiuto as exc:
             return reso._rifiutato([], exc.controllo, **exc.dettaglio)
-        return _giudica(documento, righe, colonne, anni)
+        candidato = _giudica(documento, righe, colonne, anni)
+        if candidato["adottabile"]:
+            candidato["avvisi"] = _avvisi_del_documento(righe, candidato)
+            candidato["conti_sospetti"] = _fondi_ammortamento_fra_i_rischi(documento, candidato)
+            attivo = _totale_attivo_stampato(righe)
+            candidato["da_rivedere"] = ["totale_attivo_negativo"] if attivo is not None and attivo < 0 else []
+        return candidato
+
+
+_RE_CONTO_IN_TESTA = re.compile(r"^\s*\d[\d./]{3,}\s+(?P<nome>\S.*)$")
+
+
+def _fondi_ammortamento_fra_i_rischi(documento: fitz.Document, candidato: dict) -> list[dict]:
+    """I conti che il gestionale stampa sotto «B) Fondi per rischi e oneri» e che si chiamano fondi ammortamento (PDF
+    1fe10c8f e d8e9af13): lo schema quadra, ma le immobilizzazioni sono al lordo e il passivo porta il fondo. La
+    voce resta dove il documento la stampa; i conti si nominano (`lettore/sospetti.py`), e il bilancio e' da rivedere."""
+    from importers.lettore.sospetti import Conto, conti_sospetti
+
+    if not Decimal(candidato["bs"].get("sp14_fondi_rischi") or 0):
+        return []
+    dentro, conti = False, []
+    for pagina, didascalia, importi in _grezze_pdf(documento)[0]:
+        testo = reso._norm(didascalia)
+        if re.match(r"^b\W+(?:totale )?fondi (?:per )?rischi", testo):
+            dentro = True
+        elif re.match(r"^(?:c\W+)?(?:totale )?trattamento di fine rapporto|^[cd]\W+(?:trattamento|debiti)", testo):
+            dentro = False
+        conto = _RE_CONTO_IN_TESTA.match(didascalia) if dentro else None
+        if conto and importi and importi[0]:
+            conti.append(Conto(f"p{pagina}", conto["nome"], (), "sp14d", abs(importi[0])))
+    return conti_sospetti(conti)
+
+
+def _totale_attivo_stampato(righe: list[reso._Riga]) -> Optional[Decimal]:
+    return next((r.valori[0] for r in righe if r.didascalia == "Totale attivo" and r.valori), None)
+
+
+def _avvisi_del_documento(righe: list[reso._Riga], candidato: dict) -> list[str]:
+    """Cio' che il lettore ha corretto o trovato strano nel documento, da dire all'utente coi numeri stampati."""
+    from importers.iv_cee_hierarchy import eur_it
+
+    avvisi = []
+    doppio = next((r._utile_ripetuto for r in righe if hasattr(r, "_utile_ripetuto")), None)
+    if doppio:
+        nome, stampato, utile = doppio
+        avvisi.append(
+            f"UTILE STAMPATO DUE VOLTE NEL PATRIMONIO NETTO: il documento lo mette nella riserva «{nome}» "
+            f"(€{eur_it(stampato[0])}) e alla voce IX (€{eur_it(utile[0])}), e il suo «Totale patrimonio netto» lo conta "
+            f"una volta sola. È stato tenuto alla voce IX; nella riserva resta la differenza di "
+            f"€{eur_it(stampato[0] - utile[0])}.")
+    attivo = _totale_attivo_stampato(righe)
+    if attivo is not None and attivo < 0:
+        bs, ce = candidato["bs"], candidato["ce"]
+        variazione = Decimal(ce.get("ce10_var_rimanenze_mat_prime") or 0) - Decimal(
+            ce.get("ce02_variazioni_rimanenze") or 0)
+        rimanenze = (f" Il conto economico porta €{eur_it(variazione)} di rimanenze iniziali e lo stato patrimoniale "
+                     "non ha rimanenze finali: se mancano, il risultato e l'attivo sono sottostimati di tanto."
+                     if variazione > 0 and not Decimal(bs.get("sp05_rimanenze") or 0) else "")
+        avvisi.append(
+            f"TOTALE ATTIVO NEGATIVO NEL DOCUMENTO: il documento stampa un totale attivo di €{eur_it(attivo)}, che una "
+            "situazione definitiva non può avere (conti a saldo invertito, scritture di chiusura mancanti). È stato "
+            "importato com'è, coi saldi invertiti passati all'altro lato."
+            f"{rimanenze} Controllarlo in Rettifiche prima di usarlo.")
+    return avvisi
 
 
 def _giudica(documento: fitz.Document, righe: list[reso._Riga], colonne: int, anni: list[int],
@@ -2009,13 +2361,20 @@ def _negativa(r: reso._Riga) -> bool:
     return bool(r.valori) and all(v <= 0 for v in r.valori) and any(v < 0 for v in r.valori)
 
 
+def _totale_di_sezione(r: reso._Riga) -> bool:
+    """Il totale della sezione C o D, non quello di una sua voce."""
+    n = _norm(r.didascalia)
+    return bool(re.search(r"proventi e oneri|rettifiche", n)) or n == "totale"
+
+
 def _segni_come_contributo(righe: list[reso._Riga]) -> Optional[list[reso._Riga]]:
     """Una seconda lettura del conto economico per i gestionali che stampano costi e oneri col
-    segno del loro effetto sul risultato ("TOTALE (B) -33.155.832", "17) interessi -11.460",
-    "22) imposte -458.043"), mentre lo schema di legge li stampa positivi e li sottrae.
+    segno del loro effetto sul risultato ("TOTALE (B) -90.000", "17) interessi -500",
+    "22) imposte -2.000"), mentre lo schema di legge li stampa positivi e li sottrae.
     - costi della produzione (B) stampati in maggioranza negativi: tutta la sezione ha il segno
       del contributo, e si gira tutta (anche la variazione delle rimanenze positiva);
-      altrimenti si girano solo i totali di B stampati negativi;
+      altrimenti si girano solo i totali di B stampati negativi. Se le voci sono negative ma i totali di B sono
+      stampati quasi tutti in valore assoluto, si girano le voci e i totali restano come sono;
     - oneri finanziari (17), svalutazioni (18-19 lato 19) e imposte (20): si girano le righe
       stampate tutte negative, non il totale della sezione C o D che le comprende.
     Si prova solo se la lettura letterale non chiude, e si adotta solo se OGNI controllo chiude:
@@ -2042,7 +2401,21 @@ def _segni_come_contributo(righe: list[reso._Riga]) -> Optional[list[reso._Riga]
 
     voci_b = [r for _, r, lettera, _ in scorri() if lettera == "B" and r.valori
               and not reso._e_totale(r.didascalia) and any(v != 0 for v in r.valori)]
+    totali_b = [r for _, r, lettera, _ in scorri() if lettera == "B" and reso._e_totale(r.didascalia) and any(r.valori)]
+    # i totali di B col segno delle voci, o in valore assoluto ("a) salari -600", "TOTALE per il personale 750")
+    totali_b_col_segno = not totali_b or sum(1 for r in totali_b if _negativa(r)) * 2 >= len(totali_b)
     b_tutta_negativa = bool(voci_b) and sum(1 for r in voci_b if _negativa(r)) * 2 > len(voci_b)
+    # 17), 19) e 20): se il totale della voce e' negativo ed e' la somma delle sue righe cosi' come sono stampate, il
+    # segno del contributo vale per tutte le sue righe, anche per quella positiva (un contributo in conto interessi)
+    per_voce: dict[str, tuple[list[reso._Riga], list[reso._Riga]]] = {}
+    for _, r, _, voce in scorri():
+        if voce in ("17", "19", "20") and r.valori:
+            per_voce.setdefault(voce, ([], []))[reso._e_totale(r.didascalia) and not _totale_di_sezione(r)].append(r)
+    voci_col_segno = {
+        voce for voce, (righe_voce, totali) in per_voce.items()
+        if len(totali) == 1 and _negativa(totali[0]) and _uguali(
+            [sum((r.valori[c] for r in righe_voce if not reso._e_totale(r.didascalia)), _ZERO)
+             for c in range(len(totali[0].valori))], totali[0].valori, _ZERO)}
     out = list(righe)
     girate = 0
     for k, r, lettera, voce in scorri():
@@ -2050,12 +2423,10 @@ def _segni_come_contributo(righe: list[reso._Riga]) -> Optional[list[reso._Riga]
             continue
         totale = reso._e_totale(r.didascalia)
         if lettera == "B":
-            da_girare = b_tutta_negativa or (totale and _negativa(r))
-        elif voce in ("17", "19", "20") and _negativa(r):
+            da_girare = (b_tutta_negativa and (not totale or totali_b_col_segno)) or (totale and _negativa(r))
+        elif voce in ("17", "19", "20") and (_negativa(r) or voce in voci_col_segno):
             # il totale della voce si', quello della sezione (C, D) che la comprende no
-            da_girare = not (totale and (
-                re.search(r"proventi e oneri|rettifiche", _norm(r.didascalia))
-                or _norm(r.didascalia) == "totale"))
+            da_girare = not (totale and _totale_di_sezione(r))
         else:
             da_girare = False
         if da_girare:

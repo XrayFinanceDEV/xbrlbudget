@@ -118,6 +118,7 @@ import {
 import { reconcileSubfields } from "@/lib/pratica-reconcile";
 import { projectedItemsFromForecast } from "@/lib/pratica-projected-bs";
 import { ceDerivatiDaForecast } from "@/lib/pratica-ce-proiettato";
+import { spiegazioneRimanenze } from "@/lib/pratica-rimanenze-spiegazione";
 import {
   MODI_CIRCOLANTE,
   MODO_CIRCOLANTE_PREDEFINITO,
@@ -2143,6 +2144,15 @@ export default function InfraannualePage() {
                 derivati={ceDerivatiDaForecast(
                   analysis?.forecast_years?.[0]?.income_statement as Record<string, number> | undefined,
                 )}
+                spiegazioni={spiegazioneRimanenze({
+                  balanceItems: comparison.balance_items,
+                  forecastBS: analysis?.forecast_years?.[0]?.balance_sheet as Record<string, number> | undefined,
+                  forecastIncome: analysis?.forecast_years?.[0]?.income_statement as Record<string, number> | undefined,
+                  diagnostics: projectionDiagnostics,
+                  hasReference: comparison.has_reference,
+                  referenceYear: comparison.reference_year,
+                  partialYear: comparison.partial_year,
+                })}
                 onOverrideChange={(code, value) => {
                   setOverrides((prev) => ({ ...prev, [code]: value }));
                   setProjectedBS(null); // Recalculate needed

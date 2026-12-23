@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import {
@@ -17,7 +18,7 @@ import {
   parseInputNumber,
   deltaPct,
 } from "@/lib/pratica-format";
-import { ALWAYS_SHOW_CODES, DERIVED_CE_CODES, DETAIL_PARENTS, EDITABLE_CE_CODES, VP_CODES } from "@/lib/pratica-codes";
+import { ALWAYS_SHOW_CODES, DETAIL_PARENTS, EDITABLE_CE_CODES, VP_CODES } from "@/lib/pratica-codes";
 import { valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
 import type { IntraYearComparisonItem } from "@/types/api";
 
@@ -30,6 +31,7 @@ export function ProjectionTable({
   showRevenuePct = false,
   overrides,
   derivati,
+  spiegazioni,
   onOverrideChange,
 }: {
   items: IntraYearComparisonItem[];
@@ -40,6 +42,8 @@ export function ProjectionTable({
   overrides: Record<string, string>;
   /** Le righe che il motore deduce (variazioni di magazzino), dall'ultimo previsionale persistito. */
   derivati?: Record<string, number> | null;
+  /** Come il motore è arrivato al valore di una riga dedotta (lib/pratica-rimanenze-spiegazione). */
+  spiegazioni?: Record<string, string[]>;
   onOverrideChange: (code: string, value: string) => void;
 }) {
   const refDate = `31/12/${referenceYear}`;
@@ -173,10 +177,13 @@ export function ProjectionTable({
             const isPositive = delta !== null && delta > 1;
             const isNegative = delta !== null && delta < -1;
 
+            const spiegazione = spiegazioni?.[item.code];
+
             return (
+              <Fragment key={item.code}>
               <TableRow
-                key={item.code}
                 className={cn(
+                  spiegazione && "border-b-0",
                   isSubtotal && "bg-primary/10 font-semibold hover:bg-primary/10",
                 )}
               >
@@ -216,13 +223,6 @@ export function ProjectionTable({
                     />
                   ) : isPctRow ? (
                     formatPct(projValue)
-                  ) : DERIVED_CE_CODES.includes(item.code) ? (
-                    <span
-                      className="font-medium"
-                      title="Calcolata dal motore: discende dal movimento del magazzino"
-                    >
-                      {formatEuro(projValue)}
-                    </span>
                   ) : (
                     <span className="font-medium">{formatEuro(projValue)}</span>
                   )}
@@ -251,6 +251,15 @@ export function ProjectionTable({
                   )}
                 </TableCell>
               </TableRow>
+              {spiegazione && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={2 + 3 * colSpan} className="pt-0 pb-3 pl-6 text-xs text-muted-foreground">
+                    <p className="font-medium">Calcolata dal magazzino, non modificabile</p>
+                    {spiegazione.map((frase) => <p key={frase} className="max-w-prose">{frase}</p>)}
+                  </TableCell>
+                </TableRow>
+              )}
+              </Fragment>
             );
           })}
       </TableBody>

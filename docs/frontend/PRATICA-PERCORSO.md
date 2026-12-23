@@ -406,7 +406,12 @@ sono ventuno *diversi* dai trentadue override che il backend accetta:
 - ci sono tutte le voci di primo livello `ce01`–`ce20` **tranne tre**: `ce17`, sostituito dalle sue
   due sotto-voci `ce17a_rivalutazioni` e `ce17b_svalutazioni`, e le due variazioni di magazzino
   `ce02`/`ce10` (`DERIVED_CE_CODES`), che dal 2026-09-16 calcola il motore dal movimento dello stato
-  patrimoniale: la riga compare, ma non si digita;
+  patrimoniale: la riga compare, ma non si digita. Sotto ciascuna, sempre visibile, c'è la spiegazione
+  (`lib/pratica-rimanenze-spiegazione.ts`, SUP-22 / #69): rimanenze iniziali e finali, segno, come nasce
+  la giacenza finale (stimata o tenuta pari a quella osservata) e come si divide la variazione quando
+  manca la composizione. Non ricalcola nulla: se il racconto non torna col valore del motore (valore
+  forzato, bilanci cambiati dopo il calcolo) lo dice. Legge le voci **grezze** del Confronto, perché
+  quelle riconciliate per la tabella riempiono le sotto-voci mancanti;
 - le altre sotto-voci sono `ce11b_altri_accantonamenti` e, dal 2026-11-09 (Task 5-bis),
   `ce03a_incrementi_immobilizzazioni` (A.4), accanto a `ce03` che resta A.3;
 - **`ce08a`–`d` e `ce09a`–`d` NON sono editabili qui**, benché il backend abbia le loro

@@ -18,8 +18,8 @@ import {
   parseInputNumber,
   deltaPct,
 } from "@/lib/pratica-format";
-import { ALWAYS_SHOW_CODES, DETAIL_PARENTS, EDITABLE_CE_CODES, VP_CODES } from "@/lib/pratica-codes";
-import { valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
+import { DETAIL_PARENTS, EDITABLE_CE_CODES, VP_CODES } from "@/lib/pratica-codes";
+import { rigaProiettataVisibile, valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
 import type { IntraYearComparisonItem } from "@/types/api";
 
 // Projection Table Component (same layout as ComparisonTable but with editable Proiezione)
@@ -128,19 +128,7 @@ export function ProjectionTable({
       </TableHeader>
       <TableBody>
         {items
-          .filter(
-            (item) =>
-              ALWAYS_SHOW_CODES.has(item.code) ||
-              item.partial_value !== 0 ||
-              item.reference_value !== 0 ||
-              item.prior_value !== 0 ||
-              // Anche la sola colonna proiettata basta a mostrare la riga: le
-              // variazioni di magazzino nascono lì (le deduce il motore dal
-              // movimento dello SP), quindi una riga a zero nello storico e nel
-              // periodo spariva proprio quando aveva un valore. NaN è il
-              // segnaposto di «non ancora calcolata», non uno zero.
-              (Number.isFinite(item.annualized_value) && item.annualized_value !== 0)
-          )
+          .filter((item) => rigaProiettataVisibile(item, getProjectedValue(item)))
           .map((item) => {
             const isHeader = item.code.startsWith("_hdr_");
             const isSubtotal = ["_totale_vp", "_totale_cp", "_totale_fin", "_totale_straord",

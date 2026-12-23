@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { ceDerivatiDaForecast, valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
+import { ceDerivatiDaForecast, rigaProiettataVisibile, valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
 import { DERIVED_CE_CODES, EDITABLE_CE_CODES } from "@/lib/pratica-codes";
 
 const annualizzato = (code: string) => (code === "ce10_var_rimanenze_mat_prime" ? -2864 : 1000);
@@ -65,5 +65,26 @@ describe("ceDerivatiDaForecast", () => {
     expect(ceDerivatiDaForecast(null)).toBeNull();
     expect(ceDerivatiDaForecast(undefined)).toBeNull();
     expect(ceDerivatiDaForecast({ ce01_ricavi_vendite: 100 })).toBeNull();
+  });
+});
+
+describe("rigaProiettataVisibile", () => {
+  const riga = (code: string, reference_value = 0, partial_value = 0) => ({ code, reference_value, partial_value, prior_value: 0 });
+
+  it("una variazione di magazzino nata nella sola proiezione si mostra", () => {
+    // SUP-22 (#69): il totale la comprendeva e la riga era nascosta
+    const item = riga("ce02_variazioni_rimanenze");
+    const valore = valoreCeProiettato(item.code, { overrides: {}, derivati: { ce02_variazioni_rimanenze: 4800 }, annualizzato: () => 0 });
+    expect(rigaProiettataVisibile(item, valore)).toBe(true);
+  });
+
+  it("una riga a zero ovunque, o non ancora calcolata, resta nascosta", () => {
+    expect(rigaProiettataVisibile(riga("ce02_variazioni_rimanenze"), 0)).toBe(false);
+    expect(rigaProiettataVisibile(riga("ce02_variazioni_rimanenze"), Number.NaN)).toBe(false);
+  });
+
+  it("una riga con un valore storico o di periodo si mostra anche se la proiezione è zero", () => {
+    expect(rigaProiettataVisibile(riga("ce07_godimento_beni", 10, 0), 0)).toBe(true);
+    expect(rigaProiettataVisibile(riga("ce07_godimento_beni", 0, 10), 0)).toBe(true);
   });
 });

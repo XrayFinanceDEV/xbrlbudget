@@ -412,6 +412,9 @@ sono ventuno *diversi* dai trentadue override che il backend accetta:
   manca la composizione. Non ricalcola nulla: se il racconto non torna col valore del motore (valore
   forzato, bilanci cambiati dopo il calcolo) lo dice. Legge le voci **grezze** del Confronto, perché
   quelle riconciliate per la tabella riempiono le sotto-voci mancanti;
+  La riga si mostra anche quando storico e periodo sono a zero (`rigaProiettataVisibile`, in
+  `lib/pratica-ce-proiettato.ts`, usata dalla tab Proiezione e dalle tabelle della Proiezione in Stampa): prima restava
+  nascosta e il totale del valore della produzione superava le righe sopra di lui (2026-12-23).
 - le altre sotto-voci sono `ce11b_altri_accantonamenti` e, dal 2026-11-09 (Task 5-bis),
   `ce03a_incrementi_immobilizzazioni` (A.4), accanto a `ce03` che resta A.3;
 - **`ce08a`–`d` e `ce09a`–`d` NON sono editabili qui**, benché il backend abbia le loro

@@ -217,6 +217,26 @@ def test_immobilizzazione_negativa_del_lettore_nel_report(tmp_path, monkeypatch)
     assert r.report["diag"]["immobilizzazioni_negative"] == [["sp02_immob_immateriali", "-4.00"]]
 
 
+def test_un_elenco_senza_totali_quadra_ma_resta_da_rivedere(tmp_path, monkeypatch):
+    # dicembre 2026, c296: le classi dal codice provate dalla somma a zero. Quadra, ma nessun totale stampato conferma
+    # la lettura, quindi mai «verificato»
+    _nessun_lettore_noto(monkeypatch)
+    vero = percorso.importa_col_lettore
+
+    def senza_totali(*a, **k):
+        out = vero(*a, **k)
+        assert out["diagnostica"]["classi_dal_codice"] is False
+        out["diagnostica"]["classi_dal_codice"] = True
+        return out
+    monkeypatch.setattr(llm_provider, "chiama_gx10_json", _mai)
+    pulito = import_snello.importa(_pdf(tmp_path, _schema_di_legge()))
+    assert "da_rivedere" not in pulito.report and not pulito.report.get("avvisi")
+    monkeypatch.setattr(percorso, "importa_col_lettore", senza_totali)
+    r = import_snello.importa(_pdf(tmp_path, _schema_di_legge()))
+    assert r.report["da_rivedere"] == ["senza_totali_stampati"]
+    assert [a for a in r.report["avvisi"] if a.startswith("ELENCO DI CONTI SENZA TOTALI")]
+
+
 def test_dettagli_del_lettore_non_si_rifanno_dopo_l_adozione():
     # Task 11: il lettore ha gia' deciso dettagli e scadenze (senza prova stampata a breve); la ricerca dei dettagli
     # dopo l'adozione rileggeva il documento con la regola gestionale «finanziamenti oltre 12 mesi» e la riscriveva

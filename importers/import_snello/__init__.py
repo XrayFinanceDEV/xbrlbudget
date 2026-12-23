@@ -295,6 +295,12 @@ _CHIAVI_REPORT = ("foglie", "ancore", "blocchi", "voti", "foglie_rivotate", "chi
                   "mesi_precedente", "motivo", "tetto_chiamate", "chiamate_dettagli")
 
 
+_AVVISO_SENZA_TOTALI = (
+    "ELENCO DI CONTI SENZA TOTALI: il documento non stampa titoli né totali. Attivo, passivo, costi e ricavi sono stati "
+    "riconosciuti dalla prima cifra del codice e dalla lettera D/A; tutti i conti insieme sommano a zero, quindi il bilancio "
+    "quadra, ma nessun totale stampato conferma la lettura. Controllare le voci in Rettifiche prima del previsionale.")
+
+
 def _tenta_lettore(file_path: str) -> tuple[dict | None, dict]:
     """(candidato adottato o None, esito per il report). Mai un'eccezione: un errore e' un esito dichiarato e
     il percorso di oggi prosegue. Il cancello e' quello di ogni lettore deterministico (``deterministico.esito``);
@@ -323,6 +329,10 @@ def _tenta_lettore(file_path: str) -> tuple[dict | None, dict]:
             e["immobilizzazioni_negative"] = list(d.get("immobilizzazioni_negative") or [])
             e["immobilizzazioni_solo_totale"] = list(d.get("immobilizzazioni_solo_totale") or [])
             e["conti_sospetti"] = list(d.get("conti_sospetti") or [])
+            if d.get("classi_dal_codice"):
+                # quadra, ma nessun totale stampato conferma la lettura: mai data per verificata (dicembre 2026, c296)
+                e["avvisi"] = [*(e.get("avvisi") or []), _AVVISO_SENZA_TOTALI]
+                e["da_rivedere"] = [*(e.get("da_rivedere") or []), "senza_totali_stampati"]
             return e, {"esito": "adottato", **rep}
         if "misura" in e.get("lettura", {}):
             rep["misura"] = {k: str(v) for k, v in e["lettura"]["misura"].items()}

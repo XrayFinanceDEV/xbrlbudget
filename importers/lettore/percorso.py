@@ -26,7 +26,8 @@ from importers.lettore.classifica import (acconti_fra_gli_altri_debiti, classifi
                                           scadenza_dei_crediti, scadenza_dei_debiti, spese_bancarie_nei_servizi)
 from importers.lettore.componi import (Composizione, componi, e_risultato, importo_sp, lato_sp,
                                        righe_di_questo_risultato, risultato_con_segno)
-from importers.lettore.foglie import ancore, colonne_utili, foglie_contabili, senza_colonna
+from importers.lettore.foglie import (AVVISO_CLASSI_DAL_CODICE, ancore, colonne_utili, foglie_contabili,
+                                       senza_colonna)
 from importers.lettore.righe import Documento, leggi_pdf
 from importers.lettore.sospetti import Conto, conti_sospetti
 
@@ -300,7 +301,8 @@ def _importa(file_path, contesto_mineru, chiama_json, diag: dict) -> dict:
         sp13_da=comp.sp13_da, senza_colonna=list(senza_colonna(doc, corrente)), rettifiche=str(comp.rettifiche),
         immobilizzazioni_negative=list(comp.negative),
         immobilizzazioni_solo_totale=list(comp.solo_totale),
-        conti_sospetti=_conti_sospetti(foglie_c, classi))
+        conti_sospetti=_conti_sospetti(foglie_c, classi),
+        classi_dal_codice=AVVISO_CLASSI_DAL_CODICE in doc.avvisi)
     out["diagnostica"] = diag
     return out
 

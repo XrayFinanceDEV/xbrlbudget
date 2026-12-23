@@ -11,6 +11,7 @@ risolto dalla tavola; il lato e il verso dei conti vengono dalla colonna e dalla
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -887,7 +888,8 @@ def _senza_titoli_ancora(doc: Documento, colonna: int, foglie: list[Foglia]) -> 
 
 
 def foglie_contabili(doc: Documento, colonna: int) -> list[Foglia]:
-    return _costi_col_segno_normale(_senza_echi(doc, _senza_titoli_ancora(doc, colonna, _foglie_grezze(doc, colonna))))
+    grezze = _classi_dal_codice(doc, colonna, _foglie_grezze(doc, colonna))
+    return _costi_col_segno_normale(_senza_echi(doc, _senza_titoli_ancora(doc, colonna, grezze)))
 
 
 _TOLLERANZA_ECO = Decimal("0.01")
@@ -1197,6 +1199,71 @@ def _versi_dai_titoli(doc: Documento, righe: list[Riga], foglie: list[Foglia]) -
     if any(f.verso_ce and f.verso_ce != versi[f.id] for f in ce):
         return foglie
     return [replace(f, verso_ce=versi[f.id]) if f.id in versi else f for f in foglie]
+
+
+# Le quattro classi di un piano dei conti a colonna unica: la prima cifra del codice puntato, la lettera che il documento
+# stampa accanto a ogni saldo, e parole che solo quella classe porta.
+_CLASSE_DEL_CODICE = re.compile(r"^\s*([1-9])\.\d")
+_CLASSI = {
+    "1": ("D", "SP", "A", re.compile(r"\b(?:banc[ah]e?|cassa|client[ei]|credit[oi]|impiant[oi]|software|macchin\w+)\b")),
+    "2": ("A", "SP", "P", re.compile(r"\bcapitale sociale\b|\briserva legale\b")),
+    "3": ("D", "CE", "costo", re.compile(r"\b(?:acquist[oi]|salari|stipendi|spese|consulenz[ae]|energia|manutenzion[ei])\b")),
+    "4": ("A", "CE", "ricavo", re.compile(r"\b(?:ricav[oi]|vendit[ae]|corrispettivi|prestazioni|lavorazion[ei])\b")),
+}
+_MIN_CONTI_PER_CLASSE = 5
+_QUOTA_SENZA_SEGNI = 0.01       # conti senza codice, o senza la lettera (caduta su una riga sua in fondo alla pagina)
+_TOLLERANZA_PAREGGIO = Decimal(1)
+# in `Documento.avvisi`: il percorso ne fa un avviso per l'utente e un bilancio da rivedere (nessun totale stampato)
+AVVISO_CLASSI_DAL_CODICE = ("il documento non stampa titoli ne' totali: attivo, passivo, costi e ricavi dalla prima cifra "
+                            "del codice e dalla lettera D/A, confermati dalla somma di tutti i conti, che e' zero")
+
+
+def _classi_dal_codice(doc: Documento, colonna: int, foglie: list[Foglia]) -> list[Foglia]:
+    """Un elenco di conti senza alcun titolo ne' totale (l'export di un foglio di calcolo, «CONTO, ANAGRAFICA, SALDO,
+    SEGNO», dicembre 2026, c296): la sezione di ogni conto non era scritta da nessuna parte e il lettore si fermava. La
+    dicono insieme la prima cifra del codice e la lettera D/A, che qui non e' il segno del saldo (stampato a parte, «-
+    500,00 A») ma la classe del conto. Una convenzione del gestionale non basta: si accetta solo se tornano tutte le
+    prove, o nulla cambia.
+    - quattro classi e solo quelle, 1 e 3 sempre «D», 2 e 4 sempre «A»;
+    - ognuna contiene conti che solo lei puo' avere (il capitale sociale nella 2, i ricavi nella 4...);
+    - la somma di tutti i conti e' zero: attivo e costi pareggiano passivo e ricavi, che e' il totale mai stampato.
+    Un conto senza codice prende la classe dei due conti fra cui e' stampato, se e' la stessa. Il segno resta quello
+    stampato: un saldo avere nell'attivo resta negativo, e lo tratta `componi` come ogni altro."""
+    if colonna not in doc.profilo.marcatori or len(foglie) < 4 * _MIN_CONTI_PER_CLASSE \
+            or any(f.sezione or f.lato != "U" or f.lato_sp or f.verso_ce for f in foglie):
+        return foglie
+    celle = {r.id: r.celle.get(colonna) for r in doc.righe}
+    classi = [(m.group(1) if (m := _CLASSE_DEL_CODICE.match(f.codice or f.etichetta)) else None) for f in foglie]
+    conti = Counter(c for c in classi if c)
+    if set(conti) != set(_CLASSI) or min(conti.values()) < _MIN_CONTI_PER_CLASSE:
+        return foglie
+    senza_codice = [i for i, c in enumerate(classi) if c is None]
+    for i in senza_codice:
+        prima = next((classi[j] for j in range(i - 1, -1, -1) if j not in senza_codice), None)
+        dopo = next((classi[j] for j in range(i + 1, len(classi)) if j not in senza_codice), None)
+        if prima is None or prima != dopo:
+            return foglie
+        classi[i] = prima
+    out, saldo, senza_lettera = [], _ZERO, 0
+    for f, classe in zip(foglie, classi):
+        lettera, sezione, parte, _ = _CLASSI[classe]
+        cella = celle.get(f.id)
+        if cella is None or cella.marcatore not in (lettera, None):
+            return foglie
+        senza_lettera += cella.marcatore is None
+        # la lettera A ha gia' girato il segno (`importi.segno_del_lato`): senza, lo si gira qui
+        importo = -f.importo if lettera == "A" and cella.marcatore is None else f.importo
+        saldo += importo if lettera == "D" else -importo
+        out.append(replace(f, sezione=sezione, importo=importo, lato_sp=parte if sezione == "SP" else None,
+                           verso_ce=parte if sezione == "CE" else None))
+    if max(len(senza_codice), senza_lettera) > max(1, _QUOTA_SENZA_SEGNI * len(foglie)) or abs(saldo) > _TOLLERANZA_PAREGGIO:
+        return foglie
+    for classe, (*_, proprie) in _CLASSI.items():
+        if not any(c == classe and proprie.search(_norm(f.etichetta)) for f, c in zip(foglie, classi)):
+            return foglie
+    if AVVISO_CLASSI_DAL_CODICE not in doc.avvisi:
+        doc.avvisi.append(AVVISO_CLASSI_DAL_CODICE)
+    return out
 
 
 _CENTESIMO = Decimal("0.01")

@@ -105,4 +105,13 @@ describe("spiegazioneRimanenze", () => {
     });
     expect(piatto(s[RIGA_PRODOTTI])).toContain("nessuna variazione");
   });
+
+  it("magazzino fermo e valore forzato: il valore atteso è «0 €», non «-0 €»", () => {
+    const testo = piatto(spiegazioneRimanenze({
+      ...conDettaglio,
+      forecastBS: { sp05_rimanenze: 100_000, sp05a_materie_prime: 60_000, sp05d_prodotti_finiti: 40_000 },
+      forecastIncome: { [RIGA_PRODOTTI]: 0, [RIGA_MATERIE]: 5_000 },
+    })[RIGA_MATERIE]);
+    expect(testo).toContain("risulterebbe 0 €");
+  });
 });

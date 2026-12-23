@@ -115,9 +115,10 @@ export function spiegazioneRimanenze(fonte: FonteSpiegazioneRimanenze): Record<s
       delta = totale / 2;
       movimento = `${inTutto} Nessuno dei due bilanci distingue materie e prodotti: la variazione è divisa a metà. Per una ripartizione letta dal bilancio, compila le sotto-voci delle rimanenze in Rettifiche.`;
     }
-    const atteso = materie ? -delta : delta;
+    // una riga ferma vale zero, non «-0 €»
+    const atteso = fermo(delta) ? 0 : (materie ? -delta : delta);
     const mostrato = forecastIncome[riga];
-    if (typeof mostrato === "number" && !coincide(mostrato, atteso)) {
+    if (typeof mostrato === "number" && !coincide(mostrato, materie ? -delta : delta)) {
       return [movimento, stima, `Dal magazzino risulterebbe ${formatEuro(atteso)}: il valore in tabella è stato fissato a mano, oppure i bilanci sono cambiati dopo il calcolo.`];
     }
     return [`${movimento} ${effetto(riga, delta)}`, `${stima} ${perche}`];

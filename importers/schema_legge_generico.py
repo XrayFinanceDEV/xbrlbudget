@@ -1704,6 +1704,19 @@ def _valori_corsa(righe: list[reso._Riga]) -> list[list[Decimal]]:
     return [list(f.valori) for f in righe if f.valori]
 
 
+def _oltre_il_totale_della_voce(righe: list[reso._Riga], i: int, voce: reso._Riga) -> int:
+    """ "VI - Altre riserve 1", i suoi conti, "Totale altre riserve 1": tolti i conti, il totale
+    che ripete la voce (stessi importi, stesso nome) va via con loro, altrimenti chiude il padre
+    della voce e quella dopo sale di un livello. Vale comunque i conti siano stati tolti, anche
+    tutti a zero."""
+    if (i < len(righe) and reso._enumeratore(voce.didascalia)
+            and reso._e_totale(righe[i].didascalia)
+            and righe[i].valori == voce.valori
+            and _stesso_nome(righe[i].didascalia, voce.didascalia)):
+        return i + 1
+    return i
+
+
 def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> list[reso._Riga]:
     """Sotto una riga con importo (voce di legge, scadenza, o sotto-voce senza enumeratore),
     le righe di dettaglio che la riproducono (vedi ``_scompone``) sono i conti che la
@@ -1737,7 +1750,7 @@ def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> lis
         if any(r.valori) and all(not any(f.valori) for f in righe[i:fine]):
             # sotto una riga con importo, righe tutte a zero ("Acconti su dividendi 0",
             # "Copertura parziale perdita 0" sotto la IX): dettaglio o no, non portano massa
-            i = fine
+            i = _oltre_il_totale_della_voce(righe, fine, r)
             continue
         sorella = _sorella_a_segno_opposto(r.valori, righe[i:fine], tol)
         if sorella:
@@ -1750,15 +1763,7 @@ def _togli_dettaglio_conti(righe: list[reso._Riga], tol: Decimal = _ZERO) -> lis
                 continue
             if (_scompone(list(r.valori), _valori_corsa(righe[i:taglio]), tol)
                     or _scompone_tra_parentesi(list(r.valori), righe[i:taglio], tol)):
-                i = taglio
-                # "VI - Altre riserve 1", i suoi conti, "Totale altre riserve 1": tolti i conti,
-                # il totale che ripete la voce (stessi importi, stesso nome) va via con loro,
-                # altrimenti chiude il padre della voce e quella dopo sale di un livello
-                if (i < len(righe) and reso._enumeratore(r.didascalia)
-                        and reso._e_totale(righe[i].didascalia)
-                        and righe[i].valori == r.valori
-                        and _stesso_nome(righe[i].didascalia, r.didascalia)):
-                    i += 1
+                i = _oltre_il_totale_della_voce(righe, taglio, r)
                 break
     return out
 

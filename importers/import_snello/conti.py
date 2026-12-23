@@ -670,7 +670,10 @@ def da_foglie(foglie):
     # bare insieme a "SPP.D.4") e' lo stesso totale gia' spiegato dai figli: va escluso, mai
     # sommato di nuovo (come gia' fa da_coppie in modo "legge"). Un fondo o una scadenza da
     # sole (.F/.E/.O) non contano mai come figlio ai fini di questa regola (_e_discendente_vero).
-    tutti_percorsi = [f.percorso for f in foglie if f.percorso]
+    # Contano solo le sotto-voci che portano un importo, come in ``da_coppie`` (budget_1720): una sotto-voce a zero
+    # («Svalutazioni 0» sotto «Ammortamenti», «Utili precedenti 0» accanto a «Capitale e riserve») non ricompone la
+    # voce, e scartarla la faceva sparire con la sola traccia in ``padri_esclusi`` (dicembre 2026, 90ab).
+    tutti_percorsi = [f.percorso for f in foglie if f.percorso and f.valore]
     per_famiglia = defaultdict(list)
     ambigue: list = []
     pregresso = Decimal(0)

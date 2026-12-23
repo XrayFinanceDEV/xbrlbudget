@@ -531,6 +531,14 @@ def _snello_squadrato_reason(report: Dict[str, Any]) -> str:
                     f"e le voci lette li riproducono (spesso è il risultato dell'anno prima non "
                     f"ancora destinato).")
                 continue
+            if c.get("tipo") == "voci_non_stampate":
+                gruppi = c.get("gruppi") or []
+                parti = [f"«{g['gruppo']}» vale €{_euro_it(Decimal(g['stampato']))} ma le sue voci sommano a "
+                         f"€{_euro_it(Decimal(g['voci']))} (mancano €{_euro_it(Decimal(g['mancano']))})" for g in gruppi]
+                frasi.append(
+                    f"il documento stampa gruppi più alti delle voci che elenca: {'; '.join(parti)}. Il prospetto non "
+                    f"ha righe per ratei e risconti, che di solito sono la differenza: aggiungili in Rettifiche.")
+                continue
             if c.get("tipo") == "risultato":
                 try:
                     sp, ce, diff = (f"€{_euro_it(Decimal(str(c[k])))}" for k in ("sp", "ce", "differenza"))

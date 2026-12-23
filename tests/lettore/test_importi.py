@@ -50,3 +50,18 @@ def test_segno_del_marcatore_dipende_dal_lato(lato, d, a):
     from importers.lettore.importi import segno_del_lato
     assert segno_del_lato(leggi_importo("1.234,56 D"), lato).valore == Decimal(d)
     assert segno_del_lato(leggi_importo("1.234,56 A"), lato).valore == Decimal(a)
+
+
+@pytest.mark.parametrize("riga, attesi", [
+    ("Altri ricavi 4250 € 12.300 € 980 €", ["4250", "980"]),      # il browser mette il punto da cinque cifre in su
+    ("Utile su cambi 0 € -17 € (1500) €", ["0", "-17", "(1500)"]),
+    ("Voce 2025 € 2024 €", []),                                    # una testata: solo anni
+    ("Crediti 2025 € 12.300 €", ["2025"]),                         # un anno accanto a un importo e' un importo
+    ("Capitale € 4250 € 980", []),                                 # il simbolo davanti: la riga non chiude col simbolo
+    ("Codice 4250 Altri ricavi 12.300 €", []),                     # senza la valuta dopo resta un codice
+    ("Codice 04250 € 12.300 €", []), ("Partita 123456 € 12.300 €", []),
+])
+def test_intero_con_valuta(riga, attesi):
+    from importers.lettore.importi import intero_con_valuta
+    parole = riga.split()
+    assert [t for i, t in enumerate(parole) if intero_con_valuta(parole, i)] == attesi

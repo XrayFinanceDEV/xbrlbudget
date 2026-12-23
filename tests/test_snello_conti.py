@@ -1473,3 +1473,22 @@ def test_variazione_del_fondo_letta_fra_i_debiti_e_un_fondo():
     bs, _, diag = da_foglie(foglie)
     assert bs["sp02c_brevetti"] == D("440.00") and bs.get("sp16g_altri_debiti_breve", D("0")) == 0
     assert diag["variazioni_fondo"] == [["3", "sp02c_brevetti"]]
+
+
+def test_una_sotto_voce_a_zero_non_fa_sparire_la_voce_letta_a_conti():
+    # dicembre 2026, 90ab (cifre inventate): «Ammortamenti» accanto a «Svalutazioni 0», «Capitale e riserve» accanto a
+    # «Utili precedenti 0». La regola c'era gia' in `da_coppie` (budget_1720), non qui.
+    foglie = [_f(1, "T", "800", "SPA.B.II.2"), _f(2, "T", "200", "SPA.C.IV.1"),
+              _f(3, "T", "-700", "SPP.A"), _f(4, "T", "0", "SPP.A.VIII"), _f(5, "T", "-200", "SPP.D.7"),
+              _f(6, "T", "900", "CE.A.1", sezione="ce"), _f(7, "T", "500", "CE.B.7", sezione="ce"),
+              _f(8, "T", "300", "CE.B.10", sezione="ce"), _f(9, "T", "0", "CE.B.10.c", sezione="ce")]
+    bs, ce, diag = da_foglie(foglie)
+    assert ce["ce09_ammortamenti"] == D("300.00")
+    assert not diag["padri_esclusi"]
+
+
+def test_una_sotto_voce_vera_esclude_ancora_il_padre():
+    foglie = [_f(1, "T", "900", "CE.A.1", sezione="ce"), _f(2, "T", "300", "CE.B.10", sezione="ce"),
+              _f(3, "T", "300", "CE.B.10.b", sezione="ce")]
+    bs, ce, diag = da_foglie(foglie)
+    assert ce["ce09_ammortamenti"] == D("300.00") and [x[1] for x in diag["padri_esclusi"]] == ["CE.B.10"]

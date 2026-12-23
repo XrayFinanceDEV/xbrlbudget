@@ -270,6 +270,15 @@ def classify_bilancio(file_path: Optional[str] = None, text: Optional[str] = Non
             return "C2/colonna unica Saldo"
         return "C/verifica (generico)"
 
+    def _prospetto_in_fondo() -> Optional[Classification]:
+        """Il report «Analisi di bilancio» col prospetto IV CEE in fondo (dicembre 2026, dfa5): le pagine lette per il
+        routing sono grafici e commenti, il prospetto sta dopo. Si cerca solo prima di rifiutare."""
+        from importers import prospetto_analisi
+        if not prospetto_analisi.presente(file_path):
+            return None
+        return Classification(MACRO_A, "A/prospetto di una analisi di bilancio", ROUTE_IVCEE, gest, "med", s,
+                              "report di analisi con il prospetto IV CEE aggregato in fondo")
+
     # ----- Caso speciale: SOLO conto economico, nessuno stato patrimoniale -----
     # GENERALE: un documento con contenuto economico (conto economico / costi-ricavi /
     # valore della produzione) ma SENZA alcun marker patrimoniale non è un bilancio
@@ -278,7 +287,7 @@ def classify_bilancio(file_path: Optional[str] = None, text: Optional[str] = Non
     # (= totale ricavi), un falso-amico che altrimenti lo manderebbe alla rotta C
     # (budget_376). Errore onesto, mai un plug silenzioso.
     if s["ce_present"] and not s["sp_present"]:
-        return Classification(
+        return _prospetto_in_fondo() or Classification(
             MACRO_C, "C4/solo conto economico (no SP)", ROUTE_UNSUPPORTED, gest,
             "high", s,
             "documento solo Conto Economico: manca lo Stato Patrimoniale, "
@@ -369,5 +378,5 @@ def classify_bilancio(file_path: Optional[str] = None, text: Optional[str] = Non
                               "scheletro IV CEE / tassonomia, nessun elenco conti")
 
     # ----- fallback: non riconosciuto come bilancio completo -----
-    return Classification(MACRO_OTHER, "non riconosciuto", ROUTE_UNSUPPORTED, gest,
+    return _prospetto_in_fondo() or Classification(MACRO_OTHER, "non riconosciuto", ROUTE_UNSUPPORTED, gest,
                           "low", s, "nessuno scheletro di legge né elenco conti riconoscibile")

@@ -165,6 +165,11 @@ lettera-spaziata non corrisponde e il file ricade su "A/sintetico IV CEE".
 ### Regola 7 — fallback (`# ----- fallback`)
 `OTHER` / `UNSUPPORTED`.
 
+**Prima di rifiutare si cerca il prospetto in fondo** (`_prospetto_in_fondo`, 2026-12-23, documento dfa5): il testo per
+il routing sono le prime 14 pagine, e un report «Analisi di bilancio» le riempie di grafici e commenti. Qui e nella regola 1
+(solo conto economico) si cerca in tutte le pagine la frase che apre il prospetto IV CEE; se c'è, il documento è
+`A` / `IVCEE` e lo legge `prospetto_analisi`. Costa solo sui documenti che si stavano per rifiutare.
+
 ## 4. I segnali che contano davvero
 
 `legal_skeleton` è il perno: è semplicemente **"valore della produzione" E "immobilizzazioni"**

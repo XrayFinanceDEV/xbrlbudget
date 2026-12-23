@@ -202,6 +202,9 @@ ciò che non si può non sapere. Ogni voce dice la regola e **cosa si rompe** a 
   dell'altro, e `c.startswith(code)` no-oppa in silenzio. La profondità genera ipotesi; il **totale
   stampato dal documento** decide. Nessun totale ⇒ scansione dichiarata non verificata, mai data
   per buona. Corollario: si sommano i mastri **oppure** le foglie, mai entrambi.
+  La **classe** (attivo, passivo, costi, ricavi) dalla prima cifra è un'altra cosa, e vale solo con la prova:
+  `foglie._classi_dal_codice` la accetta su un elenco senza titoli se la lettera D/A è costante in ogni classe e la
+  somma di tutti i conti è zero (2026-12-23).
 - **Per classificare una voce di CE usare `situazione_contabile_parser._resolve_ce_field(desc,
   direction)`, mai `iv_cee_hierarchy.resolve(side=…)`**: su un nodo CE `side` non filtra nulla
   (`Node.side` è popolato solo per lo SP), un costo può risolversi su un ricavo e il risultato si

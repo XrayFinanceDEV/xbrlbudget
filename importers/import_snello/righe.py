@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from types import SimpleNamespace
 
+from importers.lettore.importi import intero_con_valuta
+
 _AMT = re.compile(r"^\(?-?(\d{1,3}(\.\d{3})+|\d+),\d{2}\)?-?$")
 _MIGLIAIA = re.compile(r"^\(?-?\d{1,3}(\.\d{3})+\)?-?$")
 _AMT_TESTO = re.compile(r"\s+\(?-?[\d.]+,\d{2}\)?-?(\s+[DA](?=\s|$))?")
@@ -47,7 +49,7 @@ def importi(testo: str) -> list[tuple[Decimal, str]]:
     toks = testo.replace("_", "").split()
     out = []
     for i, t in enumerate(toks):
-        if _AMT.match(t) or _MIGLIAIA.match(t):
+        if _e_importo(t) or intero_con_valuta(toks, i):
             dopo = toks[i + 1] if i + 1 < len(toks) else ""
             out.append((_dec(t), dopo if dopo in ("D", "A") else ""))
     return out
@@ -93,7 +95,7 @@ def celle_in_coda(testo: str, meno_staccato: bool = False) -> list[tuple[Decimal
         if t in ("D", "A") and _e_importo(prima):
             celle.append((_dec(prima), t))
             i -= 2
-        elif _e_importo(t):
+        elif _e_importo(t) or intero_con_valuta(toks, i):
             v = _dec(t)
             if meno_staccato and i and prima in _TRATTINI and v > 0:
                 celle.append((-v, ""))

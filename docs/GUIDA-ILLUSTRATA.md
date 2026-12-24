@@ -289,6 +289,9 @@ proiettato che **il server** adatta di conseguenza.
 - **«Calcola Proiezione SP»**: salva le ipotesi, fa rigenerare il motore e rilegge. Il pulsante
   della barra, **«Calcola e vai agli Indicatori»**, fa lo stesso e passa alla tab dopo. Non c'è un
   secondo calcolatore a schermo: proiezione, indicatori e stampa leggono **lo stesso risultato**.
+- Le due **variazioni delle rimanenze** (prodotti e materie) non si digitano: vengono dal magazzino
+  di fine anno, quindi non coincidono con la colonna annualizzata del Confronto. Sotto ciascuna riga
+  la pagina scrive le rimanenze iniziali, quelle finali previste e perché il segno è più o meno.
 - Lo stato patrimoniale proiettato. Se attivo e passivo non pareggiano, un riquadro ambra dice
   che la differenza è il **fabbisogno finanziario non coperto**.
 

@@ -57,7 +57,7 @@ describe("Final report dossier v2 boundary", () => {
     expect(isFinalReportModelV2(swapped), "swapping a series across periods").toBe(false);
     const bumped = structuredClone(intra) as Record<string, any>;
     const fixed = bumped.structure_series[3].series.find((s: {id: string}) => s.id === "fixed_costs");
-    fixed.values[0] = String(Number(fixed.values[0]) + 1);
+    fixed.values[0] = String(Number(fixed.values[0]) + 1000);
     expect(isFinalReportModelV2(bumped), "a break-even that stops splitting the operating costs").toBe(false);
     const reordered = structuredClone(intra) as Record<string, any>;
     reordered.structure_series[1].periods.reverse();
@@ -82,5 +82,24 @@ describe("Final report dossier v2 boundary", () => {
     };
     expect(isFinalReportModelV2(altriRicavi("-1000")), "fixed costs net of ce04").toBe(true);
     expect(isFinalReportModelV2(altriRicavi("0")), "a split that ignores ce04").toBe(false);
+  });
+  it("tolerates up to 1 € of rounding on the break-even split, like the Python validator (SUP-26)", () => {
+    // Dal 2026-12-17 il server accetta fino a 1 €, la pagina era rimasta al centesimo: con uno
+    // scarto di 0,02 il server rispondeva 200 e /report mostrava «Impossibile caricare il
+    // dossier», col download spento.
+    const scarto = (delta: string) => {
+      const report = structuredClone(annual) as Record<string, any>;
+      const fixed = report.structure_series.find((g: any) => g.id === "break_even").series.find((s: any) => s.id === "fixed_costs");
+      const i = fixed.values.length - 1;
+      fixed.values[i] = (Number(fixed.values[i]) + Number(delta)).toFixed(2);
+      return report;
+    };
+    for (const delta of ["0.02", "-0.02", "1.00", "-1.00"]) expect(isFinalReportModelV2(scarto(delta)), delta).toBe(true);
+    for (const delta of ["1.01", "-1.01"]) expect(isFinalReportModelV2(scarto(delta)), delta).toBe(false);
+    // Le altre leghe restano al centesimo.
+    const margine = structuredClone(annual) as Record<string, any>;
+    const serie = margine.structure_series.find((g: any) => g.id === "break_even").series.find((s: any) => s.id === "contribution_margin");
+    serie.values[serie.values.length - 1] = (Number(serie.values.at(-1)) + 0.02).toFixed(2);
+    expect(isFinalReportModelV2(margine), "contribution margin stays at one cent").toBe(false);
   });
 });

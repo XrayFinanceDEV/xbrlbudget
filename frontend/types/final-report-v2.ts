@@ -72,7 +72,11 @@ const S = (v: string): bigint => {
   return neg ? -b : b;
 };
 const TOLERANCE = S("0.01");
-const near = (a: bigint, b: bigint): boolean => (a - b < 0n ? b - a : a - b) <= TOLERANCE;
+// Sola lega fissi + variabili = costi operativi: 1 €, come `split_tolerance` in
+// `final_report_v2.py` (SUP-26). Il motore arrotonda fissi e variabili alla fine, le righe del
+// conto economico sono salvate già arrotondate: qualche centesimo di scarto non è un'incoerenza.
+const SPLIT_TOLERANCE = S("1.00");
+const near = (a: bigint, b: bigint, tolerance: bigint = TOLERANCE): boolean => (a - b < 0n ? b - a : a - b) <= tolerance;
 function structureSeries(v: unknown, periodCount: number): v is ReportSeries {
   return shape(v, ["id", "label", "unit", "values", "unavailable_reasons"]) && id(v.id) && string(v.label) && unit(v.unit) && aligned(v, periodCount);
 }
@@ -120,7 +124,7 @@ function structureGroup(v: unknown, expectedId: string, statements: DetailedStat
       const added = sumAt(costRows), subtracted = sumAt(subtractedRows);
       const costs = added === null || subtracted === null ? null : added - subtracted;
       if (costs !== null && series.fixed_costs.values[i] !== null && series.variable_costs.values[i] !== null
-        && !near(S(series.fixed_costs.values[i] as string) + S(series.variable_costs.values[i] as string), costs)) return false;
+        && !near(S(series.fixed_costs.values[i] as string) + S(series.variable_costs.values[i] as string), costs, SPLIT_TOLERANCE)) return false;
       if (series.contribution_margin.values[i] !== null && series.variable_costs.values[i] !== null && ce01[i] !== null
         && !near(S(series.contribution_margin.values[i] as string), S(ce01[i] as string) - S(series.variable_costs.values[i] as string))) return false;
     } else {

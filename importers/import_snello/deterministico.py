@@ -15,7 +15,7 @@ import re
 from decimal import Decimal
 
 from importers.import_snello.percorsi import NOMI
-from importers.import_snello.verifica import misura, soglia, tappa
+from importers.import_snello.verifica import misura, soglia, soglia_tappo, tappa
 
 _C = Decimal("0.01")
 
@@ -146,11 +146,28 @@ def _risultati_che_non_coincidono(m: dict, risultati: dict | None) -> dict | Non
     return {"tipo": "risultato", "sp": str(sp), "ce": str(ce), "differenza": str(abs(sp - ce).quantize(_C))}
 
 
+def _voci_che_il_documento_non_stampa(m: dict, gruppi: list[dict] | None) -> dict | None:
+    """Il documento stampa un gruppo dello stato patrimoniale piu' alto delle voci che elenca (i ratei e i risconti,
+    che il prospetto non ha: ``prospetto_analisi``), e lo scarto Attivo/Passivo della lettura e' esattamente quella
+    massa, col CE che torna: ne' una rilettura ne' un tappo la trovano. Si importa com'e', con l'avviso che nomina i
+    gruppi: li completa l'utente (stessa regola dei costi della produzione non dettagliati, 2026-11-23)."""
+    if not gruppi:
+        return None
+    mancano = {"attivo": Decimal(0), "passivo": Decimal(0)}
+    for g in gruppi:
+        mancano[g["lato"]] += Decimal(g["mancano"])
+    tol = soglia_tappo()        # importi in euro interi: gli arrotondamenti delle voci
+    if abs(m["scarto_ce"]) > tol or abs(m["scarto_sp"] - (mancano["passivo"] - mancano["attivo"])) > tol:
+        return None
+    return {"tipo": "voci_non_stampate", "gruppi": gruppi}
+
+
 def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None, *,
-           documento: str | None = None) -> dict:
+           documento: str | None = None, voci_non_stampate: list[dict] | None = None) -> dict:
     """Il cancello di adozione di ogni lettore deterministico. ``documento`` (il percorso del PDF) solo per i lettori
     di elenchi di conti: serve a riconoscere i due risultati stampati che si contraddicono
-    (``risultati_del_documento``), letti solo quando la lettura non quadra."""
+    (``risultati_del_documento``), letti solo quando la lettura non quadra. ``voci_non_stampate``: i gruppi che il
+    documento stampa piu' alti delle loro voci (``_voci_che_il_documento_non_stampa``)."""
     bs, ce = _adatta(bs_raw), _adatta(ce_raw)
     if not bs or not ce:
         # Il candidato non ha restituito nulla: e' "vuoto", non "oltre soglia" (Task 25: la
@@ -163,7 +180,7 @@ def _esito(nome: str, bs_raw: dict, ce_raw: dict, stampati_raw: dict | None, *,
     if esito not in ("ok", "tappo"):
         if esito == "vuoto":
             return {"adottato": False, "parser": nome, "esito": "vuoto"}
-        contraddizione = _verifica_che_non_pareggia(bs, m)
+        contraddizione = _verifica_che_non_pareggia(bs, m) or _voci_che_il_documento_non_stampa(m, voci_non_stampate)
         if contraddizione is None and documento and massa <= s:
             contraddizione = _risultati_che_non_coincidono(m, risultati_del_documento(documento))
         if contraddizione and massa <= s:
@@ -545,10 +562,37 @@ def _prova_prospetto_sintetico(file_path: str) -> dict | None:
     return esito
 
 
+def _prova_prospetto_analisi(file_path: str) -> dict | None:
+    """Il prospetto aggregato di una «Analisi di bilancio» di Formula Finance (``prospetto_analisi``), da solo o in
+    coda al report intero. L'anno precedente passa dallo stesso cancello e si tiene solo se quadra senza tappo: uno
+    sbilancio dichiarato non avrebbe dove stare sulla colonna comparativa."""
+    from importers.prospetto_analisi import estrai
+
+    letto = estrai(file_path)
+    if letto is None:
+        return None
+    nome = "prospetto_analisi"
+    if letto.get("bs") is None:
+        return {"adottato": False, "parser": nome, "esito": "oltre_soglia", "rifiuto": letto.get("rifiuto")}
+    esito = _esito(nome, letto["bs"], letto["ce"], letto["stampati"], voci_non_stampate=letto["voci_non_stampate"])
+    esito["approssimazioni"] = letto["approssimazioni"]
+    esito["prior_stato"] = "assente"
+    prima = letto["precedente"]
+    if prima is not None:
+        esito["anno_precedente"] = prima["anno"]
+        prova = (_esito(nome, prima["bs"], prima["ce"], prima["stampati"]) if "bs" in prima
+                 else {"esito": prima["rifiuto"]["controllo"]})
+        if prova.get("adottato") and prova["esito"] == "ok":
+            esito["prior_bs"], esito["prior_ce"], esito["prior_stato"] = prova["bs"], prova["ce"], "letto"
+        else:
+            esito["prior_stato"], esito["prior_rifiuto"] = "scartato", {"controllo": prova["esito"]}
+    return esito
+
+
 # Dopo i lettori di sempre, che non hanno adottato: le prove incrociate e lo schema di legge
 # generico. Vengono DOPO, cosi' un documento che i lettori di sempre adottano resta letto
 # esattamente come prima.
-_ULTIMI_LETTORI = (_prova_fonti, _prova_schema_generico, _prova_prospetto_sintetico)
+_ULTIMI_LETTORI = (_prova_fonti, _prova_schema_generico, _prova_prospetto_sintetico, _prova_prospetto_analisi)
 
 
 def tentativo(file_path: str, ocr_text: str | None = None) -> dict:

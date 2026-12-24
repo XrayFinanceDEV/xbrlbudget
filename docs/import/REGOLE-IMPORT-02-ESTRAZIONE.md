@@ -748,6 +748,18 @@ stessa convenzione di `residual_finalization`: massa letta, mai un plug), con un
 del proprietario: le immobilizzazioni materiali in `sp03b` impianti e macchinari, non in altri beni. Le
 assegnazioni stanno in `report['approssimazioni']` e nell'avviso «PROSPETTO SINTETICO»: l'utente le
 affina in Rettifiche.
+**Il prospetto di una «Analisi di bilancio»** (`importers/prospetto_analisi.py`, 2026-12-23; documenti 90ab, ca67, dfa5
+di dicembre, budget_1717 e budget_1720): il report di Formula Finance chiude con i «Dati di bilancio aggregati secondo la
+direttiva CEE», più esercizi affiancati, etichette fisse e importi interi col simbolo dell'euro dopo («4250 €») o davanti
+(«€ 4.250»). Si riconosce da quella frase, che si cerca in tutte le pagine: il report intero ne ha una trentina. *Prima* lo
+leggeva il modello, che sotto le cinque cifre (dove il punto non c'è) prendeva l'importo dell'anno accanto. Ogni totale
+stampato deve tornare entro l'arrotondamento, altrimenti `rifiuto`; una riga sconosciuta rifiuta. Fanno eccezione
+«ATTIVO CIRCOLANTE» e «PASSIVO CORRENTE», che nel prospetto valgono più delle voci elencate: la differenza si dichiara
+(`voci_non_stampate`) e non si attribuisce (REGOLE-IMPORT-04 §12). «di cui» sotto una voce: il resto va nel secchio «altri».
+L'esercizio è l'anno più recente; quello prima si importa solo se quadra. Test: `tests/test_prospetto_analisi.py`.
+**Un intero corto seguito dalla valuta è un importo** (`lettore.importi.intero_con_valuta`, stessa data, per ogni lettore
+di righe): da una a quattro cifre senza punto, con «€» subito dopo e la riga che chiude con «€». Una riga che stampa solo anni
+(«2025 € 2024 €») resta una testata.
 Un ultimo lettore che riconosce il documento e lo rifiuta lascia il motivo in `altri_lettori` (lettore, esito,
 `rifiuto`: il controllo e la didascalia o il totale che non torna), e quando si prosegue col modello il motivo
 arriva nel report, `validation_report["import_snello"]["deterministico"]["altri_lettori"]` (dicembre 2026: prima
@@ -1970,6 +1982,17 @@ interruttori (2026-11-11).*
 *Misura sul campione (78 documenti × 3 giri, `tests/corpus/punteggio.py`, giro `fase3-4de18b6`, 2026-11-09, contro `fase3-502f078` del primo innesto): dei 9 documenti il cui PDF quadra ma l'import no alla Fase 2, **7 escono quadrati in tutti i giri** (contro 2); i due fuori sono attesi (massa non classificabile; foglie davvero non in pari, attivo e passivo affiancati). Documenti salvati sbilanciati 12 → 7, nessuno nuovo. 11 documenti adottati dal lettore, nessuno instabile nell'adozione. Macro-voci esatte 78,7% → 80,6%, dettagli KPI 76,4% → 80,3%, altri dettagli 75,5% → 78,7%. Costo per import adottato: mediana 6 chiamate al modello (max 9, tetto 40 mai toccato), 66 s di lettore (max 153 s).*
 
 *Misura della Fase 4 (78 documenti × 3 giri, giro `fase4-ad2b581`, 2026-11-09, contro `fase3-4de18b6`, percorso classico acceso come ripiego): il lettore adotta **14 documenti** (prima 11), nessuno instabile nell'adozione; i documenti salvati dal modo `legge` scendono da 6 a 4 (restano 161, 1426, 1445 e 1533, i quattro aperti: massa non classificabile, gerarchia senza totali, blocchi di CE, un'eco di 1,30 € che si chiuderebbe solo con un tappo). Documenti salvati sbilanciati 7 → 5, nessuno nuovo; i bersagli restano 7/9 quadrati in tutti i giri. Macro-voci esatte 80,6%, dettagli KPI 80,3% (invariati), altri dettagli 78,7% → 79,5%. I lettori deterministici cambiano numeri solo per A.4 che passa in `ce03a` (Task 5-bis) e su due documenti che ora coincidono con la verità. Il ripiego classico serve solo a tre documenti che l'importatore non tenta nemmeno (`non_applicabile`). Costo per import adottato: mediana 6 chiamate (max 9), 64 s di lettore (max 129 s). Due documenti adottati dal lettore perdono un campo: su uno, un conto di 4.178 € classificato dal modello passa da altri debiti a ratei passivi (il lettore è identico byte per byte prima e dopo: è la variabilità del modello); su un altro, 10,57 € di B.III.2.d-bis senza un percorso di legge vanno in `sp07g`.*
+
+**Un elenco di conti senza titoli né totali** (`foglie._classi_dal_codice`, 2026-12-23, documento c296 di dicembre:
+l'export di un foglio di calcolo, «CONTO, ANAGRAFICA, SALDO, SEGNO»). Nessuna riga dice se si è nello stato patrimoniale o
+nel conto economico, e il lettore si fermava dopo aver letto ogni riga. Sezione e lato li danno insieme la prima cifra del
+codice (1 attivo, 2 passivo, 3 costi, 4 ricavi) e la lettera D/A, che in quel tracciato è la classe del conto e non il segno
+del saldo. Non è una convenzione data per buona: vale solo se le classi sono quelle quattro e nessun'altra, la lettera è
+costante in ognuna, ognuna contiene un conto che solo lei può avere (capitale sociale, ricavi…) e **la somma di tutti i conti è
+zero** entro 1 €. Manca una prova, e nulla cambia. Un conto senza codice prende la classe dei due conti fra cui è stampato, se
+è la stessa. Quadra, ma nessun totale stampato conferma la lettura: il bilancio esce `review_required` (`da_rivedere:
+senza_totali_stampati`) con l'avviso «ELENCO DI CONTI SENZA TOTALI». Non contraddice «mai dedurre la parentela dal prefisso»: qui il codice non dice chi è figlio di chi. Test:
+`tests/lettore/test_classi_dal_codice.py`.
 
 ### Il ripiego sul percorso classico si può spegnere (Fase 4, 2026-11-09)
 

@@ -393,6 +393,13 @@ differenza, sta sotto il 50%, la lettura non si rifiuta: si importa con lo sbila
 anche sotto la soglia, purché quei costi spieghino lo sbilancio (budget_1774); mai su un divario che non
 c'entra. Nessun tappo: la ripartizione dei costi la fa l'utente in Rettifiche.
 
+**Un gruppo stampato più alto delle sue voci** (2026-12-23, il prospetto di una «Analisi di bilancio», REGOLE-IMPORT-02
+§10). Stessa scelta dei costi della produzione qui sopra: «ATTIVO CIRCOLANTE» e «PASSIVO CORRENTE» comprendono una massa
+che nessuna riga nomina (di solito i ratei e risconti, che il prospetto non ha). `deterministico._voci_che_il_documento_non_stampa`
+la misura: oltre il tappo di 10 € il bilancio si importa squadrato, con causa `documento_sbilanciato`, contraddizione
+`voci_non_stampate` e l'avviso che cita per ogni gruppo lo stampato, la somma delle voci e quanto manca. Nessun tappo e
+nessuna attribuzione: la voce la sceglie l'utente in Rettifiche.
+
 **L'eccezione del documento che si contraddice da solo** (decisione del proprietario 2026-12-22, n. 3). La ditta
 individuale che non stampa il patrimonio netto, un totale attivo stampato diverso dal totale passivo, un utile dello
 SP diverso da quello del CE: il documento non quadra da solo, e la lettura che lo riproduce è fedele. Lo sbilancio

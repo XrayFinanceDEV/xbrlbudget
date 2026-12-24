@@ -63,3 +63,20 @@ def leggi_importo(token: str) -> Importo | None:
     v = Decimal(intero.replace(".", "") + ("." + dec if dec else ""))
     forma = "percentuale" if dec and len(dec) == 3 else "importo"
     return Importo(-v if negativo else v, forma, token, marcatore)
+
+
+# Un browser che stampa in italiano mette il punto delle migliaia solo da cinque cifre in su («4250 €», ma
+# «12.300 €»: `Intl.NumberFormat`, CLDR minimumGroupingDigits = 2). Un export stampato in PDF da una pagina web
+# (dicembre 2026, 90ab) ha quindi importi fino a quattro cifre senza separatori.
+_INTERO_CORTO = re.compile(r"^\(?-?(0|[1-9]\d{0,3})\)?-?$")
+
+
+def intero_con_valuta(parole: list[str], i: int) -> bool:
+    """La parola `i` e' un importo intero fino a quattro cifre senza punto: la segue il simbolo dell'euro, e la riga
+    chiude col simbolo (la valuta sta dopo ogni importo, non davanti a quello successivo). Senza la valuta un intero
+    cosi' resta un anno, un codice, un conteggio; con la valuta lo resta se la riga non stampa altro che anni («2025 €
+    2024 €» e' una testata)."""
+    if i + 1 >= len(parole) or parole[i + 1] != "€" or parole[-1] != "€" or not _INTERO_CORTO.match(parole[i]):
+        return False
+    con_valuta = [parole[k] for k in range(len(parole) - 1) if parole[k + 1] == "€"]
+    return not all((m := _INTERO_CORTO.match(t)) and 1900 <= int(m.group(1)) <= 2100 for t in con_valuta)

@@ -22,7 +22,7 @@ from importers.lettore.colonne import Colonna, colonna_di, colonna_unica_vicina,
 _X0_MINIMO_CELLA = 150.0      # come `colonne._X0_MINIMO`: a sinistra c'e' la didascalia
 _DATA_NELLA_RIGA = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:\d{2}|\d{4})\b")
 from importers.lettore.geometria import Parola, RigaFisica, parole_pagina, righe_fisiche
-from importers.lettore.importi import Importo, leggi_importo, segno_del_lato
+from importers.lettore.importi import Importo, intero_con_valuta, leggi_importo, segno_del_lato
 from importers.lettore.totali import assegna_padri, marca_totali
 # Le regole di livello documento stanno nel profilo (Task 5-bis): qui si leggono dal Profilo, calcolato prima.
 from importers.lettore.profilo import (
@@ -254,6 +254,12 @@ def _celle_del_lato(parole: list[Parola], colonne: list[Colonna], lato: str, pag
         if trovati[i] is None and _rimando_di_nota(parole, i + 1):
             trovati[i] = _in_colonna(Parola(p.x0, p.y0, parole[i + 1].x1, p.y1, p.testo), colonne, intere,
                                      senza_migliaia)
+    # in una colonna a interi, un intero corto senza punto seguito dalla valuta e' un importo («4250 €» accanto a
+    # «12.300 €»): il codice e l'anno non hanno l'euro dopo
+    testi = [p.testo.strip() for p in parole]
+    for i, p in enumerate(parole):
+        if trovati[i] is None and intero_con_valuta(testi, i):
+            trovati[i] = _in_colonna(p, colonne, senza_migliaia=intere)
     # un importo solo sulla riga, fuori dalla tolleranza di ogni colonna ma vicino a una sola di esse, e' una cella
     # di quella colonna: un importo riscritto a mano in un altro carattere (1772) finiva nell'etichetta, e la voce
     # restava senza importo

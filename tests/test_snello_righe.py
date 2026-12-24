@@ -517,3 +517,16 @@ def test_regola_colonna_certa():
     assert R.regola_colonna_certa(["saldo_precedente", "dare", "avere", "saldo_finale"]) == {"n": 4, "k": 3}
     assert R.regola_colonna_certa(["saldo_finale"] * 4) == {}       # quattro «saldo finale»: nessuna certa
     assert R.regola_colonna_certa([]) == {}
+
+
+def test_l_importo_senza_punto_seguito_dalla_valuta_e_la_cella_dell_anno(monkeypatch):
+    """Dicembre 2026, 90ab (cifre inventate): «4250 € 12.300 € 980 €». Senza il punto delle migliaia il corrente non si
+    vedeva, e la riga prendeva l'importo dell'anno dopo nella stampa."""
+    _senza_lettore(monkeypatch, [_riga_fisica("r1", "Altri ricavi 4250 € 12.300 € 980 €", ["4250", "12300", "980"],
+                                              [380.0, 460.0, 540.0]),
+                                 _riga_fisica("r2", "Risultato 321 € 210 € 5432 €", ["321", "210", "5432"],
+                                              [380.0, 460.0, 540.0])])
+    for ruoli, attesi in ((["saldo_corrente", "saldo_precedente", "saldo_precedente"], ["4250.00", "321.00"]),
+                          (["saldo_precedente", "saldo_precedente", "saldo_corrente"], ["980.00", "5432.00"])):
+        assert [r.valore for r in R.righe_da_pdf("x.pdf", None, ruoli)] == [D(v) for v in attesi]
+    assert R.celle_in_coda("Altri ricavi 4250 € 12.300 €") == [(D("4250"), ""), (D("12300"), "")]

@@ -171,6 +171,20 @@ def test_le_righe_tutte_a_zero_sotto_una_voce_con_importo_si_tolgono():
         "IX - Utile (perdita) dell'esercizio", "Totale patrimonio netto"]
 
 
+def test_sotto_righe_tutte_a_zero_va_via_anche_il_totale_che_ripete_la_voce():
+    """"VI - Altre riserve 3", il suo elenco a zero (la riga che porta l'importo e' andata persa col
+    salto pagina), "Totale altre riserve 3": il totale rimasto chiudeva il patrimonio netto e la
+    "VII" dopo restava senza sezione (``didascalia_non_collocabile``). Un totale con un altro
+    importo o un altro nome resta: e' un controllo, non una ripetizione."""
+    testa = [_r("VI - Altre riserve, distintamente indicate", 3), _r("Riserva straordinaria", 0),
+             _r("Varie altre riserve", 0)]
+    coda = [_r("VII - Riserva per operazioni di copertura dei flussi finanziari attesi", 0)]
+    lette = G._togli_dettaglio_conti(testa + [_r("Totale altre riserve", 3)] + coda)
+    assert [r.didascalia[:3] for r in lette] == ["VI ", "VII"]
+    for totale in (_r("Totale altre riserve", 5), _r("Totale patrimonio netto", 3)):
+        assert totale in G._togli_dettaglio_conti(testa + [totale] + coda)
+
+
 def test_il_sottogruppo_senza_enumeratore_perde_titolo_e_subtotale():
     righe = [_r("VI - Altre riserve, distintamente indicate"),
              _r("Riserva straordinaria", 5),

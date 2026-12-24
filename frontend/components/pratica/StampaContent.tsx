@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/table";
 import { formatEuro, formatPct, deltaPct } from "@/lib/pratica-format";
 import { ALWAYS_SHOW_CODES, VP_CODES, EXTRA_ALERT_DEFS } from "@/lib/pratica-codes";
-import { ceDerivatiDaForecast, valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
+import { ceDerivatiDaForecast, rigaProiettataVisibile, valoreCeProiettato } from "@/lib/pratica-ce-proiettato";
 import {
   INDICATOR_DEFS,
   scoreDotColor,
@@ -186,6 +186,9 @@ export function StampaContent({
   // Filter for visible rows
   const visibleIncome = incomeItems.filter(item => ALWAYS_SHOW_CODES.has(item.code) || item.partial_value !== 0 || item.reference_value !== 0);
   const visibleBalance = balanceItems.filter(item => ALWAYS_SHOW_CODES.has(item.code) || item.partial_value !== 0 || item.reference_value !== 0);
+  // Le tabelle della Proiezione mostrano anche le righe che nascono lì (variazioni di magazzino, imposte)
+  const incomeProiettato = incomeItems.filter(item => rigaProiettataVisibile(item, getProjectedCE(item)));
+  const balanceProiettato = balanceItems.filter(item => rigaProiettataVisibile(item, projBSMap.get(item.code) ?? 0));
 
   const handlePromote = useCallback(async () => {
     if (!companyId || !scenarioId) return;
@@ -424,7 +427,7 @@ export function StampaContent({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visibleIncome.map(item => {
+            {incomeProiettato.map(item => {
               const isHeader = item.code.startsWith("_hdr_");
               const isSubtotal = ["_totale_vp", "_totale_cp", "_totale_fin", "_totale_straord",
                 "_ebitda", "_ebit", "_profit_before_tax", "_net_profit"].includes(item.code);
@@ -475,7 +478,7 @@ export function StampaContent({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visibleBalance.map(item => {
+            {balanceProiettato.map(item => {
               const isHeader = item.code.startsWith("_hdr_");
               const isSubtotal = ["_totale_attivo", "_totale_passivo",
                 "_totale_immob", "_totale_circ", "_totale_pn", "_totale_debiti", "_differenza"].includes(item.code);

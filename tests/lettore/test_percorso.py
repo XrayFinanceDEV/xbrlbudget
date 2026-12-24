@@ -104,7 +104,8 @@ def test_contrapposte_col_modello(tmp_path):
 
 
 def _finta_lettura(monkeypatch, foglie, ancore_, colonne=None):
-    doc = SimpleNamespace(righe=[1], colonne=colonne or [Colonna(0, 0.0, "U", "esercizio", None, None, 12, True)])
+    doc = SimpleNamespace(righe=[1], colonne=colonne or [Colonna(0, 0.0, "U", "esercizio", None, None, 12, True)],
+                          avvisi=[])
     monkeypatch.setattr(percorso, "_leggi", lambda *a: doc)
     monkeypatch.setattr(percorso, "colonne_utili", lambda d: (0, None))
     monkeypatch.setattr(percorso, "foglie_contabili", lambda d, c: foglie)
